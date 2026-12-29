@@ -4,7 +4,7 @@ const FONT_STACK = '"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto San
 const BRAND = "#2F5BEA", INK = "#111827", SUB = "#5A5F6B", MUTED = "#8A90A0"
 
 export function buildShareUrl(code) {
-  const origin = (typeof location !== "undefined" && location.origin) ? location.origin : "https://activity.miaotuntu.top"
+  const origin = (typeof location !== "undefined" && location.origin) ? location.origin : "https://activity.example.com"
   return origin + "/#activity=" + encodeURIComponent(String(code || ""))
 }
 
