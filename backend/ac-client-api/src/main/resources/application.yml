@@ -1,0 +1,38 @@
+name: ac-client-api
+server:
+  port: 8081
+spring:
+  servlet:
+    multipart:
+      max-file-size: 20MB
+      max-request-size: 22MB
+  application:
+    name: ac-client-api
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/acdb}
+    username: ${DB_USER:ac}
+    password: ${DB_PASS:change-me}
+    hikari: { maximum-pool-size: 8, connection-timeout: 5000 }
+  flyway:
+    enabled: false
+    locations: classpath:db/migration
+ac:
+  jwt:
+    secret: ${AC_JWT_SECRET:}
+  crypto:
+    kek-b64: ${AC_KEK_B64:}
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
+logging:
+  pattern:
+    console: "%d{ISO8601} %-5level [%X{traceId:-}] %logger{36} - %msg%n"
+  level:
+    com.ac: INFO

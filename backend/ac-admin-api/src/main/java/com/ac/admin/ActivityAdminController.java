@@ -1,0 +1,188 @@
+package com.ac.admin;
+import com.ac.common.ApiResponse;
+import com.ac.common.ErrorCode;
+import com.ac.domain.ActivityStateMachine;
+import com.ac.domain.IllegalTransitionException;
+import com.ac.security.AdminPrincipal;
+import jakarta.servlet.http.HttpServletRequest;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping("/api/b")
+public class ActivityAdminController {
+  private final ActivityStore store;
+  private final FormLibStore formLibStore;
+  private final ActivityExtraStore extra;
+  private final AuditWriter audit;
+  private final ActivityStateMachine sm = new ActivityStateMachine();
+  public ActivityAdminController(ActivityStore store, FormLibStore formLibStore, ActivityExtraStore extra, AuditWriter audit) {
+    this.store = store; this.formLibStore = formLibStore; this.extra = extra; this.audit = audit; }
+
+  private long uid(HttpServletRequest req) { AdminPrincipal p = (AdminPrincipal) req.getAttribute("principal"); return Long.parseLong(p.userId()); }
+  private String role(HttpServletRequest req) { return ((AdminPrincipal) req.getAttribute("principal")).role(); }
+
+  @SuppressWarnings("unchecked")
+  private List<Long> longList(Object o) {
+    List<Long> out = new ArrayList<>();
+    if (o instanceof List<?> list) for (Object x : list) {
+      if (x != null && !String.valueOf(x).isBlank()) { try { out.add(Long.parseLong(String.valueOf(x))); } catch (NumberFormatException ex) { throw new IllegalArgumentException("包含无效的 ID 参数：" + x); } } }
+    return out; }
+
+  @PostMapping("/activities")
+  @Requires("activity:create")
+  public ApiResponse<Map<String,Object>> create(@RequestBody Map<String,Object> body, HttpServletRequest req) {
+    String title = str(body, "title"), summary = str(body, "summary");
+    Object quota = body.get("quota");
+    if (title == null || title.isBlank() || quota == null || Integer.parseInt(String.valueOf(quota)) <= 0)
+      return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "标题和正数名额必填");
+    String scopeType = str(body, "scopeType");
+    if (!"PUBLIC".equals(scopeType) && !"SITE".equals(scopeType))
+      return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "创建活动必须先选择是否为站点专属活动（无站点活动或站点专属活动）");
+    String ruleErr = extra.validateRules(body, null);
+    if (ruleErr != null) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, ruleErr);
+    long id = store.create(title, summary, str(body,"coverUrl"), str(body,"location"), str(body,"contentHtml"),
+        Integer.parseInt(String.valueOf(quota)), str(body,"startAt"), str(body,"endAt"), str(body,"regStartAt"), str(body,"regEndAt"), str(body,"category"), uid(req));
+    String err = extra.applyScopeAndSites(id, scopeType, longList(body.get("siteIds")));
+    if (err != null) { db_cleanup(id); return ApiResponse.fail(ErrorCode.BAD_PARAM.code, err); }
+    if (body.get("categoryId") != null) {
+      String ce = extra.applyCategory(id, body.get("categoryId"), null);
+      if (ce != null) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, ce); }
+    boolean defaultForm = !Boolean.FALSE.equals(body.get("defaultForm"));
+    if (defaultForm) {
+      String def = "{\"fields\":[{\"key\":\"name\",\"label\":\"真实姓名\",\"type\":\"text\",\"sensitiveLevel\":\"SENSITIVE\",\"required\":true},{\"key\":\"phone\",\"label\":\"联系手机号\",\"type\":\"phone\",\"sensitiveLevel\":\"SENSITIVE\",\"required\":true}]}";
+      long flid = formLibStore.create("基础报名表单（" + title + "）", def, uid(req));
+      store.bindForm(id, flid); }
+    extra.applyRules(id, body);
+    if (Boolean.TRUE.equals(body.get("voucherEnabled"))) {
+      Long vfSel = body.get("voucherFormId") == null || String.valueOf(body.get("voucherFormId")).isBlank() ? null : Long.valueOf(String.valueOf(body.get("voucherFormId")));
+      String ve = extra.applyVoucherSafe(id, true, vfSel, uid(req), str(body,"voucherWindow"), body.get("voucherNeedApproved") == null ? null : Boolean.valueOf(String.valueOf(body.get("voucherNeedApproved"))));
+      if (ve != null) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, ve); }
+    audit.write(uid(req), role(req), "activity:create", "activity", String.valueOf(id), 0, ip(req), null, null);
+    return ApiResponse.ok(store.byId(id)); }
+  private void db_cleanup(long id) { store.deleteDraft(id); }
+
+  @PutMapping("/activities/{id}")
+  @Requires("activity:update")
+  public ApiResponse<Map<String,Object>> update(@PathVariable long id, @RequestBody Map<String,Object> body, HttpServletRequest req) {
+    String status = store.statusOf(id);
+    if (status == null) return ApiResponse.fail(ErrorCode.NOT_FOUND.code, ErrorCode.NOT_FOUND.message);
+    Map<String,Object> cur = store.byId(id);
+    if ("ARCHIVED".equals(status)) return ApiResponse.fail(ErrorCode.FORBIDDEN.code, "已归档活动不可编辑");
+    int quota = body.get("quota") == null ? ((Number) cur.get("quota_total")).intValue() : Integer.parseInt(String.valueOf(body.get("quota")));
+    if (quota < ((Number) cur.get("quota_used")).intValue()) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "总名额不能小于已报名人数");
+    String scopeType = str(body,"scopeType") != null ? str(body,"scopeType") : String.valueOf(cur.get("scope_type"));
+    List<Long> siteIds = body.containsKey("siteIds") ? longList(body.get("siteIds")) : parseSiteIds(cur.get("site_ids_json"));
+    String err = extra.applyScopeAndSites(id, scopeType, siteIds);
+    if (err != null) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, err);
+    String rErr = extra.validateRules(body, cur);
+    if (rErr != null) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, rErr);
+    store.updateBasic(id,
+        str(body,"title") != null ? str(body,"title") : (String) cur.get("title"),
+        str(body,"summary") != null ? str(body,"summary") : (String) cur.get("summary"),
+        str(body,"coverUrl") != null ? str(body,"coverUrl") : (String) cur.get("cover_url"),
+        str(body,"location") != null ? str(body,"location") : (String) cur.get("location"),
+        body.containsKey("contentHtml") ? str(body,"contentHtml") : (String) cur.get("content_html"),
+        quota,
+        body.containsKey("startAt") ? str(body,"startAt") : (String) cur.get("start_at"),
+        body.containsKey("endAt") ? str(body,"endAt") : (String) cur.get("end_at"),
+        body.containsKey("regStartAt") ? str(body,"regStartAt") : (String) cur.get("reg_start_at"),
+        body.containsKey("regEndAt") ? str(body,"regEndAt") : (String) cur.get("reg_end_at"),
+        str(body,"category") != null ? str(body,"category") : (String) cur.get("category"));
+    if (body.get("categoryId") != null) {
+      String ce = extra.applyCategory(id, body.get("categoryId"), null);
+      if (ce != null) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, ce); }
+    if (body.keySet().stream().anyMatch(k -> k.startsWith("recur") || k.equals("autoNext") || k.startsWith("limit") || k.startsWith("sessionMinutes") || k.startsWith("restMinutes") || k.startsWith("cycleReg"))) extra.applyRulesMerged(id, body, cur);
+    if (body.containsKey("voucherEnabled") || body.containsKey("voucherWindow") || body.containsKey("voucherNeedApproved")) {
+      Long vf = body.get("voucherFormId") == null ? null : Long.valueOf(String.valueOf(body.get("voucherFormId")));
+      Boolean needAp = body.get("voucherNeedApproved") == null ? null : Boolean.valueOf(String.valueOf(body.get("voucherNeedApproved")));
+      String ve = extra.applyVoucherSafe(id, Boolean.TRUE.equals(body.get("voucherEnabled")), vf, uid(req), str(body,"voucherWindow"), needAp);
+      if (ve != null) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, ve); }
+    audit.write(uid(req), role(req), "activity:update", "activity", String.valueOf(id), 0, ip(req), null, null);
+    return ApiResponse.ok(store.byId(id)); }
+
+  @PutMapping("/activities/{id}/bind-form")
+  @Requires("activity:update")
+  public ApiResponse<Map<String,Object>> bindForm(@PathVariable long id, @RequestBody Map<String,Object> body, HttpServletRequest req) {
+    if (store.byId(id) == null) return ApiResponse.fail(ErrorCode.NOT_FOUND.code, "活动不存在");
+    String fid = str(body, "formId");
+    Long formLibId = null;
+    if (fid != null && !fid.isBlank() && !"null".equals(fid)) {
+      try { formLibId = Long.parseLong(fid); } catch (NumberFormatException ex) { return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "formId 非法"); }
+      if (formLibStore.byId(formLibId) == null) return ApiResponse.fail(ErrorCode.NOT_FOUND.code, "所选表单在表单库中不存在"); }
+    store.bindForm(id, formLibId);
+    audit.write(uid(req), role(req), "activity:bind_form", "activity", String.valueOf(id), 0, ip(req), null, null);
+    return ApiResponse.ok(store.byId(id)); }
+
+  @GetMapping("/activities/{id}/member-docs")
+  @Requires("activity:read")
+  public ApiResponse<Object> getMemberDocs(@PathVariable long id) {
+    if (store.byId(id) == null) return ApiResponse.fail(ErrorCode.NOT_FOUND.code, "活动不存在");
+    return ApiResponse.ok(extra.listMemberDocs(id)); }
+
+  @PutMapping("/activities/{id}/member-docs")
+  @Requires("activity:update")
+  public ApiResponse<Object> bindMemberDocs(@PathVariable long id, @RequestBody Map<String,Object> body, HttpServletRequest req) {
+    if (store.byId(id) == null) return ApiResponse.fail(ErrorCode.NOT_FOUND.code, "活动不存在");
+    try {
+      String err = extra.replaceMemberDocs(id, longList(body.get("docIds")));
+      if (err != null) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, err);
+    } catch (DataIntegrityViolationException e) {
+      return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "绑定失败：单个活动最多绑定 5 个内容"); } catch (IllegalArgumentException e) {
+      return ApiResponse.fail(ErrorCode.BAD_PARAM.code, e.getMessage()); }
+    audit.write(uid(req), role(req), "activity:bind_docs", "activity", String.valueOf(id), 0, ip(req), null, null);
+    return ApiResponse.ok(store.byId(id)); }
+
+  @PutMapping("/activities/{id}/voucher")
+  @Requires("activity:update")
+  public ApiResponse<Object> setVoucher(@PathVariable long id, @RequestBody Map<String,Object> body, HttpServletRequest req) {
+    if (store.byId(id) == null) return ApiResponse.fail(ErrorCode.NOT_FOUND.code, "活动不存在");
+    boolean enabled = Boolean.TRUE.equals(body.get("enabled")) || Boolean.TRUE.equals(body.get("voucherEnabled"));
+    Long formId = body.get("voucherFormId") == null || String.valueOf(body.get("voucherFormId")).isBlank() ? null : Long.valueOf(String.valueOf(body.get("voucherFormId")));
+    Boolean needAp = body.get("voucherNeedApproved") == null ? null : Boolean.valueOf(String.valueOf(body.get("voucherNeedApproved")));
+    String err = extra.applyVoucherSafe(id, enabled, formId, uid(req), str(body,"voucherWindow"), needAp);
+    if (err != null) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, err);
+    audit.write(uid(req), role(req), "activity:voucher_config", "activity", String.valueOf(id), 0, ip(req), String.valueOf(enabled), null);
+    return ApiResponse.ok(store.byId(id)); }
+
+  @PostMapping("/activities/{id}/{action}")
+  @Requires("activity:publish")
+  public ApiResponse<Map<String,Object>> transition(@PathVariable long id, @PathVariable String action, HttpServletRequest req) {
+    String from = store.statusOf(id);
+    if (from == null) return ApiResponse.fail(ErrorCode.NOT_FOUND.code, ErrorCode.NOT_FOUND.message);
+    String to = switch (action) { case "publish" -> "PUBLISHED"; case "unpublish" -> "UNPUBLISHED";
+        case "end" -> "ENDED"; case "archive" -> "ARCHIVED"; default -> null; };
+    if (to == null) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "未知动作");
+    try { sm.require(from, to); } catch (IllegalTransitionException e) {
+      return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "状态不允许 " + from + " -> " + to); }
+    store.setStatus(id, to);
+    audit.write(uid(req), role(req), "activity:" + action, "activity", String.valueOf(id), 0, ip(req), null, null);
+    return ApiResponse.ok(store.byId(id)); }
+
+  @DeleteMapping("/activities/{id}")
+  @Requires("activity:update")
+  public ApiResponse<Object> deleteActivity(@PathVariable long id, HttpServletRequest req) {
+    String err = extra.softDeleteActivity(id);
+    if (err != null) return ApiResponse.fail(err.contains("不存在") ? ErrorCode.NOT_FOUND.code : ErrorCode.BAD_PARAM.code, err);
+    audit.write(uid(req), role(req), "activity:delete", "activity", String.valueOf(id), 0, ip(req), null, null);
+    return ApiResponse.ok(Map.of("deleted", true)); }
+
+  @GetMapping("/activities")
+  @Requires("activity:read")
+  public ApiResponse<List<Map<String,Object>>> list(@RequestParam(required = false) String status) {
+    return ApiResponse.ok(store.list(status, 100, 0)); }
+  @GetMapping("/activities/{id}")
+  @Requires("activity:read")
+  public ApiResponse<Map<String,Object>> get(@PathVariable long id) {
+    Map<String,Object> a = store.byId(id);
+    return a == null ? ApiResponse.fail(ErrorCode.NOT_FOUND.code, ErrorCode.NOT_FOUND.message) : ApiResponse.ok(a); }
+  private static List<Long> parseSiteIds(Object sj) {
+    List<Long> out = new ArrayList<>();
+    if (sj != null) { String raw = String.valueOf(sj).replace("[", "").replace("]", "").replace(" ", ""); for (String part : raw.split(",")) if (!part.isBlank()) try { out.add(Long.parseLong(part)); } catch (Exception ignored) {} }
+    return out; }
+  private static String str(Map<String,Object> m, String k) { Object v = m.get(k); return v == null ? null : String.valueOf(v); }
+  private static String ip(HttpServletRequest req) { String x = req.getHeader("X-Real-IP"); return x != null ? x : req.getRemoteAddr(); }
+}

@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>com.ac</groupId>
+  <artifactId>activity-system</artifactId>
+  <version>0.1.0-SNAPSHOT</version>
+  <packaging>pom</packaging>
+  <name>activity-system</name>
+
+  <properties>
+    <maven.compiler.release>17</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <spring-boot.version>3.3.5</spring-boot.version>
+    <mybatis-plus.version>3.5.7</mybatis-plus.version>
+    <bouncycastle.version>1.78.1</bouncycastle.version>
+    <flyway.version>10.17.3</flyway.version>
+    <argLine>-Xmx256m</argLine>
+  </properties>
+
+  <modules>
+    <module>ac-common</module>
+    <module>ac-crypto</module>
+    <module>ac-audit</module>
+    <module>ac-storage</module>
+    <module>ac-security</module>
+    <module>ac-form</module>
+    <module>ac-domain</module>
+    <module>ac-admin-api</module>
+    <module>ac-client-api</module>
+  </modules>
+
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-dependencies</artifactId>
+        <version>${spring-boot.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <dependency><groupId>com.ac</groupId><artifactId>ac-common</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>com.ac</groupId><artifactId>ac-crypto</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>com.ac</groupId><artifactId>ac-audit</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>com.ac</groupId><artifactId>ac-storage</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>com.ac</groupId><artifactId>ac-security</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>com.ac</groupId><artifactId>ac-form</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>com.ac</groupId><artifactId>ac-domain</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>org.bouncycastle</groupId><artifactId>bcprov-jdk18on</artifactId><version>${bouncycastle.version}</version></dependency>
+      <dependency><groupId>com.baomidou</groupId><artifactId>mybatis-plus-spring-boot3-starter</artifactId><version>${mybatis-plus.version}</version></dependency>
+      <dependency><groupId>org.flywaydb</groupId><artifactId>flyway-core</artifactId><version>${flyway.version}</version></dependency>
+      <dependency><groupId>org.flywaydb</groupId><artifactId>flyway-database-postgresql</artifactId><version>${flyway.version}</version></dependency>
+    </dependencies>
+  </dependencyManagement>
+
+  <dependencies>
+    <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><scope>test</scope></dependency>
+  </dependencies>
+
+  <build>
+    <pluginManagement>
+      <plugins>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-compiler-plugin</artifactId>
+          <version>3.13.0</version>
+          <configuration>
+            <parameters>true</parameters>
+          </configuration>
+        </plugin>
+        <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId><version>3.2.5</version></plugin>
+        <plugin><groupId>org.springframework.boot</groupId><artifactId>spring-boot-maven-plugin</artifactId><version>${spring-boot.version}</version></plugin>
+      </plugins>
+    </pluginManagement>
+  </build>
+</project>

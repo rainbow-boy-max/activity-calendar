@@ -1,0 +1,12 @@
+node_modules/
+dist/
+target/
+.DS_Store
+._*
+.env
+*.log
+*.tgz
+*.tar.gz
+.idea/
+.vscode/
+*.iml

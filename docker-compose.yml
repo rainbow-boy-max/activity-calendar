@@ -1,0 +1,57 @@
+name: activity-calendar
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${DB_NAME:-acdb}
+      POSTGRES_USER: ${DB_USER:-ac}
+      POSTGRES_PASSWORD: ${DB_PASS:?必须设置 DB_PASS}
+    volumes: [ac-pg:/var/lib/postgresql/data]
+    networks: [data-net]
+    healthcheck: { test: ["CMD-SHELL","pg_isready -U ${DB_USER:-ac}"], interval: 10s, timeout: 5s, retries: 5 }
+    deploy: { resources: { limits: { memory: 768M } } }
+    command: postgres -c shared_buffers=256MB -c max_connections=60
+    restart: unless-stopped
+
+  ac-admin-api:
+    build: { context: ., dockerfile: deploy/Dockerfile.admin }
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-acdb}
+      DB_USER: ${DB_USER:-ac}
+      DB_PASS: ${DB_PASS}
+      AC_KEK_B64: ${AC_KEK_B64:?必须设置 AC_KEK_B64}
+      AC_JWT_SECRET: ${AC_JWT_SECRET:?必须设置 AC_JWT_SECRET}
+      AC_ALLOWED_ORIGIN: ${AC_ALLOWED_ORIGIN:-http://localhost:8080}
+    volumes: ["ac-media-files:/app/media-data"]
+    networks: [edge-net, data-net]
+    depends_on: { postgres: { condition: service_healthy } }
+    healthcheck: { test: ["CMD-SHELL","wget -qO- http://127.0.0.1:8080/actuator/health | grep -q UP"], interval: 15s, timeout: 5s, retries: 12 }
+    restart: unless-stopped
+
+  ac-client-api:
+    build: { context: ., dockerfile: deploy/Dockerfile.client }
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-acdb}
+      DB_USER: ${DB_USER:-ac}
+      DB_PASS: ${DB_PASS}
+      AC_KEK_B64: ${AC_KEK_B64}
+      AC_JWT_SECRET: ${AC_JWT_SECRET}
+    volumes: ["ac-media-files:/app/media-data"]
+    networks: [edge-net, data-net]
+    depends_on:
+      postgres: { condition: service_healthy }
+      ac-admin-api: { condition: service_healthy }
+    restart: unless-stopped
+
+  web:
+    build: { context: ., dockerfile: deploy/Dockerfile.web }
+    ports: ["${WEB_PORT:-8080}:8080"]
+    networks: [edge-net]
+    depends_on: [ac-admin-api, ac-client-api]
+    restart: unless-stopped
+
+volumes: { ac-pg: {}, ac-media-files: {} }
+networks:
+  edge-net: {}
+  data-net: { internal: true }

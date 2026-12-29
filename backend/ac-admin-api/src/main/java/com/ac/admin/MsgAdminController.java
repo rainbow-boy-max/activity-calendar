@@ -1,0 +1,109 @@
+package com.ac.admin;
+import com.ac.common.ApiResponse;
+import com.ac.common.ErrorCode;
+import com.ac.crypto.CipherProvider;
+import com.ac.domain.NotifyConfig;
+import com.ac.domain.NotifySender;
+import com.ac.security.AdminPrincipal;
+import jakarta.servlet.http.HttpServletRequest;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.web.bind.annotation.*;
+
+/** SMTP 邮件与阿里云短信配置、消息模板管理与测试发送（密钥 SM4 加密存储，接口零明文外泄） */
+@RestController
+@RequestMapping("/api/b/msg")
+public class MsgAdminController {
+  private final JdbcTemplate db;
+  private final CipherProvider cipher;
+  private final AuditWriter audit;
+  public MsgAdminController(JdbcTemplate db, CipherProvider cipher, AuditWriter audit) { this.db = db; this.cipher = cipher; this.audit = audit; }
+
+  private static boolean bval(Object o, boolean def) { return o == null ? def : (o instanceof Boolean b ? b : Boolean.parseBoolean(String.valueOf(o))); }
+  private static String sval(Object o, String def) { return o == null ? def : String.valueOf(o); }
+
+  @GetMapping("/config")
+  @Requires("activity:read")
+  public ApiResponse<Object> config() {
+    return ApiResponse.ok(NotifyConfig.load(db, cipher).safeView()); }
+
+  @PutMapping("/config")
+  @Requires("config:write")
+  public ApiResponse<Object> saveConfig(@RequestBody Map<String,Object> body, HttpServletRequest req) {
+    NotifyConfig c = NotifyConfig.load(db, cipher);
+    String host = body.containsKey("smtpHost") ? sval(body.get("smtpHost"), "") : c.smtpHost;
+    int port = body.get("smtpPort") == null ? c.smtpPort : Integer.parseInt(String.valueOf(body.get("smtpPort")));
+    if (port < 1 || port > 65535) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "SMTP 端口需在 1-65535 之间");
+    String user = body.containsKey("smtpUser") ? sval(body.get("smtpUser"), "") : c.smtpUser;
+    String pass = body.get("smtpPassword") != null && !String.valueOf(body.get("smtpPassword")).isEmpty()
+      ? cipher.seal(String.valueOf(body.get("smtpPassword")).getBytes(StandardCharsets.UTF_8), "smtp.pass") : null;
+    String fromName = body.containsKey("smtpFromName") ? sval(body.get("smtpFromName"), "") : c.smtpFromName;
+    boolean ssl = bval(body.get("smtpSsl"), c.smtpSsl), smtpEn = bval(body.get("smtpEnabled"), c.smtpEnabled);
+
+    String ak = body.get("smsAccessKey") != null && !String.valueOf(body.get("smsAccessKey")).isBlank() ? String.valueOf(body.get("smsAccessKey")).trim() : c.smsAk;
+    String sk = body.get("smsSecret") != null && !String.valueOf(body.get("smsSecret")).isEmpty() ? String.valueOf(body.get("smsSecret")) : c.smsSk;
+    String akEnc = ak.isEmpty() ? null : cipher.seal(ak.getBytes(StandardCharsets.UTF_8), "sms.ak");
+    String skEnc = sk.isEmpty() ? null : cipher.seal(sk.getBytes(StandardCharsets.UTF_8), "sms.sk");
+    String sign = body.containsKey("smsSignName") ? sval(body.get("smsSignName"), "") : c.smsSignName;
+    String region = body.get("smsRegion") != null && !String.valueOf(body.get("smsRegion")).isBlank() ? String.valueOf(body.get("smsRegion")).trim() : c.smsRegion;
+    boolean smsEn = bval(body.get("smsEnabled"), c.smsEnabled), mock = bval(body.get("mockMode"), c.mockMode);
+    boolean emCh = bval(body.get("emailChannelEnabled"), c.emailChannelEnabled), smCh = bval(body.get("smsChannelEnabled"), c.smsChannelEnabled);
+    boolean regNc = bval(body.get("regNeedCode"), c.regNeedCode), logNc = bval(body.get("loginNeedCode"), c.loginNeedCode), resEn = bval(body.get("resetEnabled"), c.resetEnabled);
+    int ttl = body.get("codeTtlSeconds") == null ? c.codeTtlSeconds : Integer.parseInt(String.valueOf(body.get("codeTtlSeconds")));
+    if (ttl < 60 || ttl > 900) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "验证码有效期需在 60-900 秒（1-15 分钟）之间");
+
+    db.update("UPDATE notify_channel_cfg SET smtp_host=?, smtp_port=?, smtp_user=?, smtp_pass_enc=COALESCE(?, smtp_pass_enc), smtp_from_name=?, smtp_ssl=?, smtp_enabled=?, " +
+        "sms_ak_enc=?, sms_sk_enc=?, sms_sign_name=?, sms_region=?, sms_enabled=?, mock_mode=?, email_channel_enabled=?, sms_channel_enabled=?, reg_need_code=?, login_need_code=?, reset_enabled=?, code_ttl_seconds=?, updated_at=now() WHERE id=1",
+        host, port, user, pass, fromName, ssl, smtpEn, akEnc, skEnc, sign, region, smsEn, mock, emCh, smCh, regNc, logNc, resEn, ttl);
+    AdminPrincipal p = (AdminPrincipal) req.getAttribute("principal");
+    audit.write(Long.parseLong(p.userId()), p.role(), "notify:config:save", "config", "notify_channel_cfg", 0, req.getRemoteAddr(), null, null);
+    return ApiResponse.ok(NotifyConfig.load(db, cipher).safeView()); }
+
+  @PostMapping("/config/test-smtp")
+  @Requires("config:write")
+  public ApiResponse<Object> testSmtp(@RequestBody Map<String,Object> body) {
+    String to = body.get("toEmail") == null ? "" : String.valueOf(body.get("toEmail")).trim();
+    if (!to.matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "请输入有效的测试收件邮箱");
+    try {
+      NotifyConfig c = NotifyConfig.load(db, cipher);
+      NotifySender.sendEmail(c, to, "【活动日历】SMTP 配置测试邮件", "<p>这是一封来自活动管理后台的 SMTP 通道测试邮件，收到即说明邮件通道配置正常。</p>");
+      return ApiResponse.ok(Map.of("ok", true, "result", "测试邮件已真实发送，请到收件箱查收"));
+    } catch (Exception e) { return ApiResponse.fail(ErrorCode.BAD_PARAM.code, e.getMessage()); } }
+
+  @PostMapping("/config/test-sms")
+  @Requires("config:write")
+  public ApiResponse<Object> testSms(@RequestBody Map<String,Object> body) {
+    String phone = body.get("phone") == null ? "" : String.valueOf(body.get("phone")).trim();
+    if (!phone.matches("1\\d{10}")) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "请输入 11 位测试手机号");
+    String tpl = body.get("templateCode") != null ? String.valueOf(body.get("templateCode")).trim() : "";
+    if (tpl.isEmpty()) {
+      List<String> t = db.queryForList("SELECT sms_template_code FROM msg_template WHERE scene='LOGIN' AND channel='SMS'", String.class);
+      if (!t.isEmpty()) tpl = t.get(0); }
+    try {
+      NotifySender.sendSms(NotifyConfig.load(db, cipher), phone, tpl, "code", "123456");
+      return ApiResponse.ok(Map.of("ok", true, "result", "测试短信已真实提交阿里云发送"));
+    } catch (Exception e) { return ApiResponse.fail(ErrorCode.BAD_PARAM.code, e.getMessage()); } }
+
+  @GetMapping("/templates")
+  @Requires("activity:read")
+  public ApiResponse<Object> templates() {
+    return ApiResponse.ok(db.queryForList("SELECT id, scene, channel, subject, content, sms_template_code, sms_param_key FROM msg_template ORDER BY CASE scene WHEN 'REGISTER' THEN 1 WHEN 'LOGIN' THEN 2 ELSE 3 END, channel DESC")); }
+
+  @PutMapping("/templates/{id}")
+  @Requires("config:write")
+  public ApiResponse<Object> updateTemplate(@PathVariable long id, @RequestBody Map<String,Object> body, HttpServletRequest req) {
+    List<Map<String,Object>> cur = db.queryForList("SELECT channel, subject, content, sms_template_code, sms_param_key FROM msg_template WHERE id = ?", id);
+    if (cur.isEmpty()) return ApiResponse.fail(ErrorCode.NOT_FOUND.code, "模板不存在");
+    Map<String,Object> c = cur.get(0);
+    String content = body.containsKey("content") ? sval(body.get("content"), "") : String.valueOf(c.get("content"));
+    if (content.isBlank() || content.length() > 5000) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "模板内容需为 1-5000 字");
+    db.update("UPDATE msg_template SET subject=?, content=?, sms_template_code=?, sms_param_key=?, updated_at=now() WHERE id=?",
+        body.containsKey("subject") ? sval(body.get("subject"), "") : c.get("subject"), content,
+        body.containsKey("smsTemplateCode") ? sval(body.get("smsTemplateCode"), "").trim() : c.get("sms_template_code"),
+        body.get("smsParamKey") == null || String.valueOf(body.get("smsParamKey")).isBlank() ? "code" : String.valueOf(body.get("smsParamKey")).trim(), id);
+    AdminPrincipal p = (AdminPrincipal) req.getAttribute("principal");
+    audit.write(Long.parseLong(p.userId()), p.role(), "notify:template:save", "msg_template", String.valueOf(id), 0, req.getRemoteAddr(), null, null);
+    return ApiResponse.ok(Map.of("saved", true)); }
+}
