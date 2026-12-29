@@ -47,9 +47,11 @@ public class UserAccountController {
   private String newToken(long uid) { return jwt.issue(String.valueOf(uid), "C_USER", "c", 1, false, false, cTtl.cTtlSeconds()); }
 
   private Map<String,Object> profile(long uid) {
-    Map<String,Object> u = db.queryForMap("SELECT id, phone_enc, email_enc, status, created_at FROM c_user WHERE id = ?", uid);
+    Map<String,Object> u = db.queryForMap("SELECT id, phone_enc, email_enc, status, created_at, nickname FROM c_user WHERE id = ?", uid);
     Map<String,Object> m = new LinkedHashMap<>();
     m.put("id", String.valueOf(uid));
+    m.put("userId", String.valueOf(uid));
+    m.put("nickname", u.get("nickname") == null ? "" : String.valueOf(u.get("nickname")));
     String phonePlain = u.get("phone_enc") == null ? "" : new String(cipher.open((String) u.get("phone_enc"), "user.phone"), StandardCharsets.UTF_8);
     String emailPlain = u.get("email_enc") == null ? "" : new String(cipher.open((String) u.get("email_enc"), "user.email"), StandardCharsets.UTF_8);
     m.put("phone", phonePlain.isEmpty() ? "" : Masking.phone(phonePlain));
@@ -136,6 +138,7 @@ public class UserAccountController {
 
   @PostMapping("/login")
   public ApiResponse<Object> login(@RequestBody Map<String,Object> body) {
+    if (!verifySvc.isLoginPwdEnabled()) return ApiResponse.fail(ErrorCode.FORBIDDEN.code, "密码登录方式已关闭，请使用验证码登录");
     String idf = body.get("identifier") == null ? "" : String.valueOf(body.get("identifier")).trim();
     String password = body.get("password") == null ? "" : String.valueOf(body.get("password"));
     if (idf.isEmpty() || password.isEmpty()) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "请输入手机号或邮箱及密码");
@@ -153,6 +156,65 @@ public class UserAccountController {
     if (((Number) u.get("status")).intValue() != 1) return ApiResponse.fail(ErrorCode.FORBIDDEN.code, "该账号已被停用，请联系管理员");
     markConsent(uid);
     return ApiResponse.ok(Map.of("token", newToken(uid), "profile", profile(uid))); }
+
+  /** 验证码登录：邮箱 + 邮箱验证码 / 手机号 + 短信验证码 */
+  @PostMapping("/login-code")
+  public ApiResponse<Object> loginByCode(@RequestBody Map<String,Object> body) {
+    if (!verifySvc.isLoginCodeEnabled()) return ApiResponse.fail(ErrorCode.FORBIDDEN.code, "验证码登录方式已关闭，请使用密码登录");
+    String idf = body.get("identifier") == null ? (body.get("target") == null ? "" : String.valueOf(body.get("target")).trim()) : String.valueOf(body.get("identifier")).trim();
+    String code = body.get("code") == null ? "" : String.valueOf(body.get("code")).trim();
+    if (idf.isEmpty() || code.isEmpty()) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "请输入手机号或邮箱及验证码");
+    boolean isEmail = idf.contains("@");
+    String norm = isEmail ? idf.toLowerCase() : idf;
+    if (isEmail) { if (!norm.matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "邮箱格式不正确"); }
+    else if (!norm.matches("1\\d{10}")) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "手机号格式不正确");
+    if (!Boolean.TRUE.equals(body.get("agreeUser")) || !Boolean.TRUE.equals(body.get("agreePrivacy")))
+      return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "请先阅读并勾选同意《用户服务协议》和《隐私政策》后再登录");
+    String bidx = cipher.blindIndex(norm);
+    List<Map<String,Object>> rs = db.queryForList("SELECT id, status FROM c_user WHERE phone_bidx = ? OR email_bidx = ?", bidx, bidx);
+    if (rs.isEmpty()) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "该账号不存在，请检查手机号/邮箱或先注册");
+    try { verifySvc.verifyAndConsume("LOGIN", norm, code); }
+    catch (BizException be) { return ApiResponse.fail(be.code, be.getMessage()); }
+    Map<String,Object> u = rs.get(0);
+    if (((Number) u.get("status")).intValue() != 1) return ApiResponse.fail(ErrorCode.FORBIDDEN.code, "该账号已被停用，请联系管理员");
+    long uid = ((Number) u.get("id")).longValue();
+    markConsent(uid);
+    return ApiResponse.ok(Map.of("token", newToken(uid), "profile", profile(uid))); }
+
+  /** 个人中心：修改昵称（0-24 字，空串表示清空） */
+  @PostMapping("/nickname")
+  public ApiResponse<Object> updateNickname(@RequestHeader(value="Authorization", required=false) String auth, @RequestBody Map<String,Object> body) {
+    Long uid = CAccountSupport.resolveUserId(jwt, db, auth);
+    if (uid == null) return ApiResponse.fail(ErrorCode.UNAUTHORIZED.code, ErrorCode.UNAUTHORIZED.message);
+    String nick = body.get("nickname") == null ? "" : String.valueOf(body.get("nickname")).trim();
+    if (nick.length() > 24) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "昵称最多 24 个字");
+    db.update("UPDATE c_user SET nickname = ?, updated_at = now() WHERE id = ?", nick, uid);
+    return ApiResponse.ok(profile(uid)); }
+
+  /** 个人中心：绑定/更换另一个联系方式（需验证当前登录密码） */
+  @PostMapping("/bind-contact")
+  public ApiResponse<Object> bindContact(@RequestHeader(value="Authorization", required=false) String auth, @RequestBody Map<String,Object> body) {
+    Long uid = CAccountSupport.resolveUserId(jwt, db, auth);
+    if (uid == null) return ApiResponse.fail(ErrorCode.UNAUTHORIZED.code, ErrorCode.UNAUTHORIZED.message);
+    String type = body.get("type") == null ? "" : String.valueOf(body.get("type")).trim().toLowerCase();
+    String value = body.get("value") == null ? "" : String.valueOf(body.get("value")).trim();
+    String password = body.get("password") == null ? "" : String.valueOf(body.get("password"));
+    if (!"phone".equals(type) && !"email".equals(type)) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "绑定类型仅支持手机号或邮箱");
+    boolean isPhone = "phone".equals(type);
+    if (isPhone) { if (!value.matches("1\\d{10}")) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "请输入正确的 11 位手机号"); }
+    else { value = value.toLowerCase(); if (!value.matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "请输入正确的邮箱地址"); }
+    if (password.isEmpty()) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "请输入当前登录密码以确认身份");
+    List<String> hs = db.queryForList("SELECT password_hash FROM c_user WHERE id = ?", String.class, uid);
+    if (hs.isEmpty() || !hasher.verify(password, hs.get(0))) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "当前登录密码不正确");
+    String bidx = cipher.blindIndex(value);
+    String col = isPhone ? "phone_bidx" : "email_bidx";
+    Long dup = db.queryForObject("SELECT count(*) FROM c_user WHERE " + col + " = ? AND id <> ?", Long.class, bidx, uid);
+    if (dup != null && dup > 0) return ApiResponse.fail(ErrorCode.DUPLICATE.code, (isPhone ? "该手机号" : "该邮箱") + "已被其他账号绑定，请更换后重试");
+    String encCol = isPhone ? "phone_enc" : "email_enc";
+    String key = isPhone ? "user.phone" : "user.email";
+    String enc = cipher.seal(value.getBytes(StandardCharsets.UTF_8), key);
+    db.update("UPDATE c_user SET " + encCol + " = ?, " + col + " = ?, updated_at = now() WHERE id = ?", enc, bidx, uid);
+    return ApiResponse.ok(profile(uid)); }
 
   @GetMapping("/me")
   public ApiResponse<Object> me(@RequestHeader(value="Authorization", required=false) String auth) {

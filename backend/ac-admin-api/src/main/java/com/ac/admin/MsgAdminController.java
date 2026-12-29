@@ -51,12 +51,13 @@ public class MsgAdminController {
     boolean smsEn = bval(body.get("smsEnabled"), c.smsEnabled), mock = bval(body.get("mockMode"), c.mockMode);
     boolean emCh = bval(body.get("emailChannelEnabled"), c.emailChannelEnabled), smCh = bval(body.get("smsChannelEnabled"), c.smsChannelEnabled);
     boolean regNc = bval(body.get("regNeedCode"), c.regNeedCode), logNc = bval(body.get("loginNeedCode"), c.loginNeedCode), resEn = bval(body.get("resetEnabled"), c.resetEnabled);
+    boolean pwdEn = bval(body.get("loginPwdEnabled"), c.loginPwdEnabled), codeEn = bval(body.get("loginCodeEnabled"), c.loginCodeEnabled);
     int ttl = body.get("codeTtlSeconds") == null ? c.codeTtlSeconds : Integer.parseInt(String.valueOf(body.get("codeTtlSeconds")));
     if (ttl < 60 || ttl > 900) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "验证码有效期需在 60-900 秒（1-15 分钟）之间");
 
     db.update("UPDATE notify_channel_cfg SET smtp_host=?, smtp_port=?, smtp_user=?, smtp_pass_enc=COALESCE(?, smtp_pass_enc), smtp_from_name=?, smtp_ssl=?, smtp_enabled=?, " +
-        "sms_ak_enc=?, sms_sk_enc=?, sms_sign_name=?, sms_region=?, sms_enabled=?, mock_mode=?, email_channel_enabled=?, sms_channel_enabled=?, reg_need_code=?, login_need_code=?, reset_enabled=?, code_ttl_seconds=?, updated_at=now() WHERE id=1",
-        host, port, user, pass, fromName, ssl, smtpEn, akEnc, skEnc, sign, region, smsEn, mock, emCh, smCh, regNc, logNc, resEn, ttl);
+        "sms_ak_enc=?, sms_sk_enc=?, sms_sign_name=?, sms_region=?, sms_enabled=?, mock_mode=?, email_channel_enabled=?, sms_channel_enabled=?, reg_need_code=?, login_need_code=?, reset_enabled=?, login_pwd_enabled=?, login_code_enabled=?, code_ttl_seconds=?, updated_at=now() WHERE id=1",
+        host, port, user, pass, fromName, ssl, smtpEn, akEnc, skEnc, sign, region, smsEn, mock, emCh, smCh, regNc, logNc, resEn, pwdEn, codeEn, ttl);
     AdminPrincipal p = (AdminPrincipal) req.getAttribute("principal");
     audit.write(Long.parseLong(p.userId()), p.role(), "notify:config:save", "config", "notify_channel_cfg", 0, req.getRemoteAddr(), null, null);
     return ApiResponse.ok(NotifyConfig.load(db, cipher).safeView()); }

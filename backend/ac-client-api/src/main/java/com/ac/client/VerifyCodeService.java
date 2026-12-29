@@ -25,10 +25,13 @@ public class VerifyCodeService {
     m.put("emailEnabled", c.emailChannelEnabled); m.put("smsEnabled", c.smsChannelEnabled);
     m.put("regNeedCode", c.regNeedCode); m.put("loginNeedCode", c.loginNeedCode);
     m.put("resetEnabled", c.resetEnabled); m.put("mockMode", c.mockMode); m.put("codeTtlSeconds", c.codeTtlSeconds);
+    m.put("loginPwdEnabled", c.loginPwdEnabled); m.put("loginCodeEnabled", c.loginCodeEnabled);
     return m; }
 
   public boolean isRegNeedCode() { return NotifyConfig.load(db, cipher).regNeedCode; }
   public boolean isLoginNeedCode() { return NotifyConfig.load(db, cipher).loginNeedCode; }
+  public boolean isLoginPwdEnabled() { return NotifyConfig.load(db, cipher).loginPwdEnabled; }
+  public boolean isLoginCodeEnabled() { return NotifyConfig.load(db, cipher).loginCodeEnabled; }
   public boolean isResetEnabled() { return NotifyConfig.load(db, cipher).resetEnabled; }
 
   private String norm(String target) { return target == null ? "" : target.trim().toLowerCase(); }

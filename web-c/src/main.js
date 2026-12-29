@@ -56,8 +56,11 @@ const App = {
     const elig = ref(null), memberDocCount = ref(0), unlockedDocs = ref(null), docOpenId = ref(""), docRCode = ref(""), docTail4 = ref(""), docErr = ref("")
     const voucher = ref({ enabled: false, fields: [] }), vEdit = ref({ canEdit: true, editHint: "" }), vCred = ref(null), vStatus = ref("NONE"), vNote = ref(""), vErr = ref(""), vMsg = ref(""), vUploading = ref({})
     const vQueryCode = ref(""), vQueryTail = ref("")
-    const verifyCfg = ref({ emailEnabled: true, smsEnabled: true, regNeedCode: false, loginNeedCode: false, resetEnabled: true, mockMode: true, codeTtlSeconds: 300 })
+    const verifyCfg = ref({ emailEnabled: true, smsEnabled: true, regNeedCode: false, loginNeedCode: false, resetEnabled: true, mockMode: true, codeTtlSeconds: 300, loginPwdEnabled: true, loginCodeEnabled: true })
     const loginCode = ref(""), regCode = ref(""), regCodeChannel = ref("SMS"), resetIdf = ref(""), resetCode = ref(""), resetPw = ref("")
+    const loginMode = ref("pwd"), regMode = ref("phone")
+    const nicknameDraft = ref(""), profileBusy = ref(false), nickMsg = ref(""), nickErr = ref("")
+    const bindPhoneVal = ref(""), bindPhonePw = ref(""), bindEmailVal = ref(""), bindEmailPw = ref(""), bindBusy = ref(false), bindMsg = ref(""), bindErr = ref("")
     const cdEndAt = ref(0), cdKey = ref(""), mockHint = ref(""), authOk = ref("")
     const myRegs = ref([]), myLoading = ref(false), myMsg = ref(""), editMineId = ref(""), editMineVals = reactive({}), backView = ref("")
     let timer = null, es = null, poll = null
@@ -82,27 +85,46 @@ const App = {
     async function loadProfile() {
       if (!token.value) { profile.value = null; return }
       const r = await api("/api/c/account/me")
-      if (r.code === 0) { profile.value = r.data; applyProfilePrefill() } else { token.value = ""; localStorage.removeItem("acUserToken"); profile.value = null } }
+      if (r.code === 0) { profile.value = r.data; nicknameDraft.value = (r.data && r.data.nickname) || ""; applyProfilePrefill() } else { token.value = ""; localStorage.removeItem("acUserToken"); profile.value = null } }
     function applyProfilePrefill() {
       const p = profile.value
       if (!p || !p.phoneSelf) return
       const pf = formFields.value.find((f) => f.type === "phone")
       if (pf && (!formVals[pf.key] || String(formVals[pf.key]).trim() === "")) formVals[pf.key] = p.phoneSelf }
 
-    function setToken(t, p) { token.value = t; profile.value = p || null; if (t) localStorage.setItem("acUserToken", t); else localStorage.removeItem("acUserToken") }
+    function setToken(t, p) { token.value = t; profile.value = p || null; if (p) nicknameDraft.value = p.nickname || ""; if (t) localStorage.setItem("acUserToken", t); else localStorage.removeItem("acUserToken") }
     function logout() { setToken("", null); view.value = "list" }
     function openAuth(tab, backCode) { authTab.value = tab || "login"; backAfterAuth.value = backCode || ""; authErr.value = ""; view.value = "auth"; window.scrollTo(0, 0) }
     function goAccount() { if (!token.value) { openAuth("login"); return } loadProfile(); view.value = "account"; window.scrollTo(0, 0) }
 
     async function doLogin() {
-      authErr.value = ""
+      authErr.value = ""; authOk.value = ""
       if (!agreeUser.value || !agreePrivacy.value) { authErr.value = "请先完整阅读并勾选同意《用户服务协议》和《隐私政策》"; return }
+      if (verifyCfg.value.loginPwdEnabled === false) { authErr.value = "密码登录方式已关闭，请切换到「验证码登录」"; return }
+      if (!loginIdf.value.trim() || !loginPw.value) { authErr.value = "请输入手机号或邮箱及登录密码"; return }
+      if (verifyCfg.value.loginNeedCode && !loginCode.value.trim()) { authErr.value = "后台已开启高安全模式：密码登录还需填写登录验证码"; return }
       authBusy.value = true
-      if (verifyCfg.value.loginNeedCode && !loginCode.value.trim()) { authErr.value = "请填写登录验证码"; return }
-      const r = await api("/api/c/account/login", "POST", { identifier: loginIdf.value, password: loginPw.value, code: loginCode.value, agreeUser: true, agreePrivacy: true }, false)
+      const r = await api("/api/c/account/login", "POST", { identifier: loginIdf.value.trim(), password: loginPw.value, code: loginCode.value.trim(), agreeUser: true, agreePrivacy: true }, false)
       authBusy.value = false
       if (r.code !== 0) { authErr.value = r.message || "登录失败"; return }
-      setToken(r.data.token, r.data.profile); loginPw.value = ""
+      setToken(r.data.token, r.data.profile); loginPw.value = ""; loginCode.value = ""; mockHint.value = ""
+      if (backView.value === "myregs") { backView.value = ""; await goMyRegs() }
+      else if (backAfterAuth.value) { openDetail({ code: backAfterAuth.value }); backAfterAuth.value = "" } else goAccount() }
+    async function doLoginByCode() {
+      authErr.value = ""; authOk.value = ""
+      if (!agreeUser.value || !agreePrivacy.value) { authErr.value = "请先完整阅读并勾选同意《用户服务协议》和《隐私政策》"; return }
+      if (verifyCfg.value.loginCodeEnabled === false) { authErr.value = "验证码登录方式已关闭，请切换到「密码登录」"; return }
+      const idf = loginIdf.value.trim()
+      if (!idf) { authErr.value = "请先填写手机号或邮箱"; return }
+      if (!loginCode.value.trim()) { authErr.value = "请填写登录验证码"; return }
+      const isEmail = idf.includes("@")
+      if (isEmail && verifyCfg.value.emailEnabled === false) { authErr.value = "邮箱验证码通道未开启，请改用手机号短信验证码登录或密码登录"; return }
+      if (!isEmail && verifyCfg.value.smsEnabled === false) { authErr.value = "短信验证码通道未开启，请改用邮箱验证码登录或密码登录"; return }
+      authBusy.value = true
+      const r = await api("/api/c/account/login-code", "POST", { identifier: idf, code: loginCode.value.trim(), agreeUser: true, agreePrivacy: true }, false)
+      authBusy.value = false
+      if (r.code !== 0) { authErr.value = r.message || "验证码登录失败"; return }
+      setToken(r.data.token, r.data.profile); loginCode.value = ""; loginPw.value = ""; mockHint.value = ""
       if (backView.value === "myregs") { backView.value = ""; await goMyRegs() }
       else if (backAfterAuth.value) { openDetail({ code: backAfterAuth.value }); backAfterAuth.value = "" } else goAccount() }
     function addRegRow() { if (regRows.value.length < Math.max(1, sites.value.length)) regRows.value.push({ siteId: "", externalUid: "", showGuide: false }) }
@@ -113,18 +135,25 @@ const App = {
       if (!ps.ok) { authErr.value = "密码强度未达标：需至少 8 位，且大写字母、小写字母、数字、特殊符号至少包含其中 3 类"; return }
       if (regPw.value !== regPw2.value) { authErr.value = "两次输入的密码不一致，请核对确认密码栏"; return }
       if (!agreeUser.value || !agreePrivacy.value) { authErr.value = "请先完整阅读并勾选同意《用户服务协议》和《隐私政策》后再注册"; return }
-      if (!regPhone.value.trim() && !regEmail.value.trim()) { authErr.value = "手机号或邮箱至少填写一项"; return }
+      const isPhoneReg = regMode.value !== "email"
+      const phoneV = regPhone.value.trim(), emailV = regEmail.value.trim().toLowerCase()
+      if (isPhoneReg) { if (!/^1\d{10}$/.test(phoneV)) { authErr.value = "请输入正确的 11 位手机号"; return } }
+      else if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(emailV)) { authErr.value = "请输入正确的邮箱地址"; return }
       if (!regRows.value.length) { authErr.value = "请至少选择一个站点并填写站点用户 ID"; return }
       for (const r of regRows.value) { if (!r.siteId || !r.externalUid.trim()) { authErr.value = "请为每个已选站点填写对应用户 ID（或删除多余行）"; return } }
       const ids = regRows.value.map((r) => String(r.siteId))
       if (new Set(ids).size !== ids.length) { authErr.value = "同一个站点只能选择一个并填写一个用户 ID"; return }
-      if (verifyCfg.value.regNeedCode && !regCode.value.trim()) { authErr.value = "已开启注册验证码校验，请填写验证码"; return }
+      if (verifyCfg.value.regNeedCode) {
+        if (isPhoneReg && verifyCfg.value.smsEnabled === false) { authErr.value = "短信验证码通道未开启，暂无法使用手机号注册；请切换到「邮箱注册」或改用密码登录/验证码登录（邮箱或手机号均可）"; return }
+        if (!isPhoneReg && verifyCfg.value.emailEnabled === false) { authErr.value = "邮箱验证码通道未开启，暂无法使用邮箱注册；请切换到「手机号注册」"; return }
+        if (!regCode.value.trim()) { authErr.value = "已开启注册验证码校验，请填写" + (isPhoneReg ? "手机短信" : "邮箱") + "验证码"; return }
+      }
       authBusy.value = true
-      const payload = { phone: regPhone.value.trim(), email: regEmail.value.trim(), password: regPw.value, confirmPassword: regPw2.value, agreeUser: true, agreePrivacy: true, code: regCode.value.trim(), codeTarget: regCodeChannel.value === "SMS" ? regPhone.value.trim() : regEmail.value.trim().toLowerCase(), siteBindings: regRows.value.map((r) => ({ siteId: String(r.siteId), externalUid: r.externalUid.trim() })), extra: Object.assign({}, regExtra) }
+      const payload = { phone: isPhoneReg ? phoneV : "", email: isPhoneReg ? "" : emailV, password: regPw.value, confirmPassword: regPw2.value, agreeUser: true, agreePrivacy: true, code: verifyCfg.value.regNeedCode ? regCode.value.trim() : "", codeTarget: verifyCfg.value.regNeedCode ? (isPhoneReg ? phoneV : emailV) : "", siteBindings: regRows.value.map((r) => ({ siteId: String(r.siteId), externalUid: r.externalUid.trim() })), extra: Object.assign({}, regExtra) }
       const r = await api("/api/c/account/register", "POST", payload, false)
       authBusy.value = false
       if (r.code !== 0) { authErr.value = r.message || "注册失败"; return }
-      setToken(r.data.token, r.data.profile); regPw.value = ""; regPw2.value = ""
+      setToken(r.data.token, r.data.profile); regPw.value = ""; regPw2.value = ""; regCode.value = ""; mockHint.value = ""
       if (backView.value === "myregs") { backView.value = ""; await goMyRegs() }
       else if (backAfterAuth.value) { openDetail({ code: backAfterAuth.value }); backAfterAuth.value = "" } else goAccount() }
     async function changeMyPassword() {
@@ -140,6 +169,35 @@ const App = {
       if (r.code === 0) { chgMsg.value = (r.data && r.data.message) || "登录密码已修改"; oldPw.value = ""; chgPw.value = ""; chgPw2.value = "" }
       else chgErr.value = r.message || "修改失败" }
     function fillStrongChgPw() { const v = genStrongPw(); chgPw.value = v; chgPw2.value = v; chgMsg.value = "已生成高强度随机密码并填入两栏，请妥善保存" }
+    async function copyUserId() {
+      const p = profile.value || {}; const id = String(p.userId || p.id || ""); if (!id) return
+      let ok = false
+      try { if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(id); ok = true } } catch (e) {}
+      if (!ok) { try { const ta = document.createElement("textarea"); ta.value = id; ta.style.position = "fixed"; ta.style.opacity = "0"; document.body.appendChild(ta); ta.focus(); ta.select(); ok = document.execCommand("copy"); document.body.removeChild(ta) } catch (e) {} }
+      nickMsg.value = ok ? ("用户 ID 已复制：" + id) : ("复制失败，请长按手动复制：" + id) }
+    async function updateNickname() {
+      nickMsg.value = ""; nickErr.value = ""
+      const nick = String(nicknameDraft.value || "").trim()
+      if (nick.length > 24) { nickErr.value = "昵称最多 24 个字"; return }
+      profileBusy.value = true
+      const r = await api("/api/c/account/nickname", "POST", { nickname: nick }, true)
+      profileBusy.value = false
+      if (r.code !== 0) { nickErr.value = r.message || "昵称保存失败"; return }
+      profile.value = r.data; nicknameDraft.value = (r.data && r.data.nickname) || ""; nickMsg.value = nick ? "昵称已更新为「" + nick + "」" : "昵称已清空" }
+    async function bindContact(type) {
+      bindMsg.value = ""; bindErr.value = ""
+      const isPhone = type === "phone"
+      const val = (isPhone ? bindPhoneVal.value : bindEmailVal.value).trim()
+      const pw = isPhone ? bindPhonePw.value : bindEmailPw.value
+      if (isPhone ? !/^1\d{10}$/.test(val) : !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(val)) { bindErr.value = isPhone ? "请输入正确的 11 位手机号" : "请输入正确的邮箱地址"; return }
+      if (!pw) { bindErr.value = "请输入当前登录密码以确认身份"; return }
+      bindBusy.value = true
+      const r = await api("/api/c/account/bind-contact", "POST", { type: isPhone ? "phone" : "email", value: val, password: pw }, true)
+      bindBusy.value = false
+      if (r.code !== 0) { bindErr.value = r.message || (isPhone ? "手机号绑定失败" : "邮箱绑定失败"); return }
+      profile.value = r.data
+      if (isPhone) { bindPhoneVal.value = ""; bindPhonePw.value = ""; bindMsg.value = "手机号已绑定，现在可以使用手机号 + 密码 / 手机号 + 短信验证码登录" }
+      else { bindEmailVal.value = ""; bindEmailPw.value = ""; bindMsg.value = "邮箱已绑定，现在可以使用邮箱 + 密码 / 邮箱 + 邮箱验证码登录" } }
     const posterOpen = ref(false), posterBusy = ref(false), posterErr = ref(""), posterUrl = ref(""), posterTip = ref(""), posterCode = ref("")
     async function openPoster() {
       const c = current.value; if (!c || !c.code) return
@@ -525,10 +583,10 @@ const App = {
     return { view, list, filter, current, formFields, catNodes, selL1, selL2, selL3, l1Cats, l2Cats, l3Cats, activeCatKey,
       formLoading, formState, formError, formVals, editVals, regExtra, vVals, consent, consentOpen, readDone, readPct, consentBox,
       submitting, success, msg, sseOn, qCode, qTail, qResult, editing, token, profile, sites, regExtraFields,
-      authTab, loginIdf, loginPw, regPhone, regEmail, regPw, regRows, authErr, authBusy, nsSiteId, nsUid, nsGuide,
+      authTab, loginMode, regMode, loginIdf, loginPw, regPhone, regEmail, regPw, regRows, authErr, authBusy, nsSiteId, nsUid, nsGuide,
       elig, memberDocCount, unlockedDocs, docOpenId, docRCode, docTail4, docErr, voucher, vEdit, vCred, vStatus, vNote, vErr, vMsg, vUploading,
       vQueryCode, vQueryTail, myMatchedActs, filtered, cdOf, fmt, fieldControl, voucherFieldControl, openAuth, goAccount, logout,
-      doLogin, addRegRow, delRegRow, doRegister, addMySite, openDetail, goList, goQuery, unlockMemberDocs, loadVoucherView,
+      doLogin, doLoginByCode, addRegRow, delRegRow, doRegister, nicknameDraft, profileBusy, nickMsg, nickErr, bindPhoneVal, bindPhonePw, bindEmailVal, bindEmailPw, bindBusy, bindMsg, bindErr, copyUserId, updateNickname, bindContact, addMySite, openDetail, goList, goQuery, unlockMemberDocs, loadVoucherView,
       submitReg, submitVoucher, copyCode, doQuery, startEdit, saveEdit, cancelReg,
       onConsentScroll, openConsentModal, onConsentBoxChange, onPolicyBoxChange, fillStrongPw, agreeConsent, regPw2, agreeUser, agreePrivacy, userRead, privacyRead, consentTopic, policies, catChildren, myRegs, myLoading, myMsg, editMineId, editMineVals, loadMyRegs, goMyRegs, activeRegForCode, toggleEditMine, saveEditMine, cancelMineByUser, verifyCfg, loginCode, regCode, regCodeChannel, resetIdf, resetCode, resetPw, cdKey, cdLeft, mockHint, authOk, sendVerifyCode, doResetPassword, oldPw, chgPw, chgPw2, chgMsg, chgErr, chgBusy, changeMyPassword, fillStrongChgPw, posterOpen, posterBusy, posterErr, posterUrl, posterTip, openPoster, sharePosterNow, downloadPosterNow, copyShareLink, closePoster }
   },
@@ -875,18 +933,40 @@ function renderCAuth(vm) {
   const okBox = vm.authOk ? e("div", { class: "auth-ok auth-ok-box" }, vm.authOk) : null
   let body
   if (vm.authTab === "login") {
-    const kids = [
-      e("div", { class: "fitem" }, [e("label", {}, "手机号或邮箱"), e("input", { class: "inp login-idf", value: vm.loginIdf, onInput: (ev) => vm.loginIdf = ev.target.value, placeholder: "输入注册时的手机号或邮箱", autocomplete: "username" })]),
-      e("div", { class: "fitem" }, [e("label", {}, "登录密码"), e("input", { class: "inp login-pw", type: "password", value: vm.loginPw, onInput: (ev) => vm.loginPw = ev.target.value, placeholder: "输入登录密码", autocomplete: "current-password" })]),
-    ]
-    if (vc.loginNeedCode) {
-      kids.push(e("div", { class: "fitem" }, [e("label", {}, "登录验证码（后台已开启登录验证码校验）"), codeRow("login-code", "login-code-btn", vm.loginCode, (v) => vm.loginCode = v, () => vm.sendVerifyCode("LOGIN", null, vm.loginIdf), true)]))
-      if (mockBox) kids.push(mockBox)
-      kids.push(e("div", { style: "font-size:12px;color:#6B7280;margin-bottom:8px" }, "提示：点击获取验证码后 60 秒内不可重复点击"))
+    const mode = vm.loginMode || "pwd"
+    const idfStr = String(vm.loginIdf || "").trim()
+    const isEmail = idfStr.includes("@")
+    const tabs2 = e("div", { class: "auth-mode-tabs login-mode-tabs" }, [
+      e("button", { type: "button", class: "auth-mode-tab login-mode-pwd" + (mode === "pwd" ? " on" : ""), onClick: () => { vm.loginMode = "pwd"; vm.authErr = "" } }, "密码登录"),
+      e("button", { type: "button", class: "auth-mode-tab login-mode-code" + (mode === "code" ? " on" : ""), onClick: () => { vm.loginMode = "code"; vm.authErr = "" } }, "验证码登录"),
+    ])
+    const idfRow = e("div", { class: "fitem" }, [e("label", {}, mode === "pwd" ? "邮箱 / 手机号" : "邮箱 / 手机号（接收登录验证码）"), e("input", { class: "inp login-idf", value: vm.loginIdf, onInput: (ev) => vm.loginIdf = ev.target.value, placeholder: "邮箱或 11 位手机号（自动识别）", autocomplete: "username" })])
+    const kids = [tabs2, idfRow]
+    if (mode === "pwd") {
+      if (vc.loginPwdEnabled === false) {
+        kids.push(e("div", { class: "err auth-mode-off" }, "密码登录方式已关闭，请切换到「验证码登录」。"))
+      } else {
+        kids.push(e("div", { class: "fitem" }, [e("label", {}, "登录密码"), e("input", { class: "inp login-pw", type: "password", value: vm.loginPw, onInput: (ev) => vm.loginPw = ev.target.value, placeholder: "输入登录密码", autocomplete: "current-password" })]))
+        kids.push(e("div", { class: "auth-mode-hint", style: "font-size:12.5px;color:#5A5F6B;margin-bottom:8px" }, "支持：邮箱 + 密码 / 手机号 + 密码；也支持切换到「验证码登录」使用 邮箱 + 邮箱验证码 / 手机号 + 短信验证码。"))
+        if (vc.loginNeedCode) {
+          kids.push(e("div", { class: "fitem" }, [e("label", {}, "登录验证码（后台已开启「密码登录额外验证码」高安全模式）"), codeRow("login-code", "login-code-btn", vm.loginCode, (v) => vm.loginCode = v, () => vm.sendVerifyCode("LOGIN", isEmail ? "EMAIL" : "SMS", vm.loginIdf), isEmail ? vc.emailEnabled !== false : vc.smsEnabled !== false)]))
+          if (mockBox) kids.push(mockBox)
+          kids.push(e("div", { style: "font-size:12px;color:#6B7280;margin-bottom:8px" }, "提示：点击获取验证码后 60 秒内不可重复点击"))
+        }
+        kids.push(renderPolicyBoxes(vm), errBox, okBox, e("button", { class: "btn login-submit", style: "width:100%;padding:13px", disabled: vm.authBusy, onClick: vm.doLogin }, vm.authBusy ? "登录中…" : "登 录"))
+      }
     } else {
-      kids.push(e("div", { style: "font-size:12px;color:#6B7280;margin-bottom:10px" }, "当前未开启登录验证码校验，手机号/邮箱 + 密码验证通过即可登录"))
+      if (vc.loginCodeEnabled === false) {
+        kids.push(e("div", { class: "err auth-mode-off" }, "验证码登录方式已关闭，请切换到「密码登录」。"))
+      } else {
+        const channelOk = isEmail ? vc.emailEnabled !== false : vc.smsEnabled !== false
+        kids.push(e("div", { class: "auth-mode-hint login-code-hint", style: "font-size:12.5px;color:#5A5F6B;margin-bottom:8px" }, isEmail ? "邮箱 + 邮箱验证码：验证码将发送到上方填写的邮箱。" : (idfStr ? "手机号 + 短信验证码：验证码将以短信发送到上方填写的手机号。" : "支持 邮箱 + 邮箱验证码 / 手机号 + 短信验证码 两种方式：填写邮箱将发送邮箱验证码，填写手机号将发送短信验证码。")))
+        if (!channelOk) kids.push(e("div", { class: "err login-channel-off" }, isEmail ? "邮箱验证码通道未开启，暂无法使用邮箱验证码登录；请改用手机号短信验证码登录或密码登录。" : "短信验证码通道未开启，暂无法使用手机号短信验证码登录；请改用邮箱验证码登录或密码登录。"))
+        kids.push(e("div", { class: "fitem" }, [e("label", {}, "登录验证码"), codeRow("login-code", "login-code-btn", vm.loginCode, (v) => vm.loginCode = v, () => vm.sendVerifyCode("LOGIN", isEmail ? "EMAIL" : "SMS", vm.loginIdf), channelOk)]))
+        if (mockBox) kids.push(mockBox)
+        kids.push(renderPolicyBoxes(vm), errBox, okBox, e("button", { class: "btn login-code-submit", style: "width:100%;padding:13px", disabled: vm.authBusy, onClick: vm.doLoginByCode }, vm.authBusy ? "登录中…" : "验证码登录"))
+      }
     }
-    kids.push(renderPolicyBoxes(vm), errBox, okBox, e("button", { class: "btn login-submit", style: "width:100%;padding:13px", disabled: vm.authBusy, onClick: vm.doLogin }, vm.authBusy ? "登录中…" : "登 录"))
     if (vc.resetEnabled) kids.push(e("div", { style: "margin-top:12px;text-align:right" }, [e("button", { class: "notice-link go-reset-btn", onClick: () => { vm.authTab = "reset"; vm.authErr = "" } }, "忘记密码？找回密码")]))
     body = e("div", {}, kids)
   } else if (vm.authTab === "register") {
@@ -906,8 +986,14 @@ function renderCAuth(vm) {
       ])
     })
     const kids = [
-      e("div", { class: "fitem" }, [e("label", {}, "手机号（与邮箱至少填一项）"), e("input", { type: "tel", class: "inp reg-phone", value: vm.regPhone, onInput: (ev) => vm.regPhone = ev.target.value, placeholder: "11 位手机号" })]),
-      e("div", { class: "fitem" }, [e("label", {}, "邮箱（与手机号至少填一项）"), e("input", { type: "email", class: "inp reg-email", value: vm.regEmail, onInput: (ev) => vm.regEmail = ev.target.value, placeholder: "name@example.com" })]),
+      e("div", { class: "auth-mode-tabs reg-mode-tabs" }, [
+        e("button", { type: "button", class: "auth-mode-tab reg-mode-phone" + ((vm.regMode || "phone") === "phone" ? " on" : ""), onClick: () => { vm.regMode = "phone"; vm.authErr = "" } }, "手机号注册"),
+        e("button", { type: "button", class: "auth-mode-tab reg-mode-email" + (vm.regMode === "email" ? " on" : ""), onClick: () => { vm.regMode = "email"; vm.authErr = "" } }, "邮箱注册"),
+      ]),
+      (vm.regMode || "phone") === "phone"
+        ? e("div", { class: "fitem" }, [e("label", {}, "手机号 *"), e("input", { type: "tel", class: "inp reg-phone", value: vm.regPhone, onInput: (ev) => vm.regPhone = ev.target.value, placeholder: "11 位手机号" })])
+        : e("div", { class: "fitem" }, [e("label", {}, "邮箱 *"), e("input", { type: "email", class: "inp reg-email", value: vm.regEmail, onInput: (ev) => vm.regEmail = ev.target.value, placeholder: "name@example.com" })]),
+      e("div", { class: "auth-mode-hint reg-mode-hint", style: "font-size:12.5px;color:#5A5F6B;margin-bottom:8px" }, (vm.regMode || "phone") === "phone" ? "使用手机号注册（只需填写手机号）；注册后可在「个人中心」绑定邮箱，之后邮箱也能用于登录/找回密码。" : "使用邮箱注册（只需填写邮箱）；注册后可在「个人中心」绑定手机号，之后手机号也能用于登录/找回密码。"),
       e("div", { class: "fitem" }, [
         e("div", { style: "display:flex;justify-content:space-between;align-items:center;margin-bottom:8px" }, [
           e("label", { style: "margin:0" }, "设置登录密码 *（至少 8 位，4 类字符含 3 类）"),
@@ -922,18 +1008,16 @@ function renderCAuth(vm) {
         vm.regPw2 ? e("div", { class: "pw2-check " + (vm.regPw === vm.regPw2 ? "ok" : "bad") }, vm.regPw === vm.regPw2 ? "✓ 两次输入密码一致" : "✕ 两次输入的密码不一致") : null,
       ]),
     ]
+    const regIsPhone = (vm.regMode || "phone") !== "email"
     if (vc.regNeedCode) {
-      const canSms = !!vc.smsEnabled, canEm = !!vc.emailEnabled
-      const activeCh = (vm.regCodeChannel === "SMS" && canSms) ? "SMS" : (canEm ? "EMAIL" : "SMS")
-      const target = activeCh === "SMS" ? vm.regPhone : vm.regEmail
-      const chBtns = []
-      if (canSms) chBtns.push(e("button", { class: "subcat-chip reg-ch-sms" + (activeCh === "SMS" ? " on" : ""), onClick: () => vm.regCodeChannel = "SMS" }, "手机短信收码"))
-      if (canEm) chBtns.push(e("button", { class: "subcat-chip reg-ch-email" + (activeCh === "EMAIL" ? " on" : ""), onClick: () => vm.regCodeChannel = "EMAIL" }, "邮箱收码"))
+      const needCh = regIsPhone ? "SMS" : "EMAIL"
+      const chOk = regIsPhone ? !!vc.smsEnabled : !!vc.emailEnabled
+      const regTarget = regIsPhone ? vm.regPhone : vm.regEmail
       kids.push(e("div", { class: "reg-code-panel" }, [
-        e("div", { style: "font-size:12.5px;color:#B45309;margin-bottom:8px;font-weight:500" }, "后台已开启注册验证码校验：须获取并通过验证码验证后才能完成注册"),
-        chBtns.length ? e("div", { class: "subcat-row", style: "padding-bottom:6px" }, chBtns) : null,
-        e("div", { style: "font-size:12px;color:#5A5F6B;margin-bottom:6px" }, "接收验证码目标：" + (target ? target : "（请先填写上方对应的手机号或邮箱）")),
-        codeRow("reg-code", "reg-code-btn", vm.regCode, (v) => vm.regCode = v, () => { const nowCh = (vm.regCodeChannel === "SMS" && vc.smsEnabled) ? "SMS" : (vc.emailEnabled ? "EMAIL" : "SMS"); const freshTarget = nowCh === "SMS" ? vm.regPhone : vm.regEmail; vm.sendVerifyCode("REGISTER", nowCh, freshTarget) }, !canSms && !canEm ? false : true),
+        e("div", { style: "font-size:12.5px;color:#B45309;margin-bottom:8px;font-weight:500" }, "后台已开启注册验证码校验：" + (regIsPhone ? "将向所填手机号发送短信验证码，验证通过后才能完成注册" : "将向所填邮箱发送邮箱验证码，验证通过后才能完成注册")),
+        !chOk ? e("div", { class: "err reg-channel-off", style: "margin-bottom:8px" }, regIsPhone ? "短信验证码通道未开启，暂无法用手机号注册；请切换到「邮箱注册」，或联系管理员开启短信通道。" : "邮箱验证码通道未开启，暂无法用邮箱注册；请切换到「手机号注册」。") : null,
+        e("div", { style: "font-size:12px;color:#5A5F6B;margin-bottom:6px" }, "接收验证码目标：" + (regTarget ? regTarget : (regIsPhone ? "（请先填写上方手机号）" : "（请先填写上方邮箱）"))),
+        codeRow("reg-code", "reg-code-btn", vm.regCode, (v) => vm.regCode = v, () => vm.sendVerifyCode("REGISTER", needCh, regTarget), chOk),
         mockBox,
       ]))
     } else {
@@ -976,6 +1060,47 @@ function renderCAccount(vm) {
       !p ? e("p", {}, "正在加载账号信息…") : e("div", {},
         e("div", { class: "kv" }, e("span", {}, "登录手机号"), e("b", {}, p.phone || "未填写")),
         e("div", { class: "kv" }, e("span", {}, "登录邮箱"), e("b", {}, p.email || "未填写")))),
+    p ? e("div", { class: "panel profile-panel" },
+      e("h3", { style: "margin-top:0" }, "个人资料"),
+      e("div", { class: "kv profile-uid-row" }, [
+        e("span", {}, "用户 ID"),
+        e("div", { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap" }, [
+          e("b", { class: "mono my-user-id" }, p.userId || p.id || ""),
+          e("button", { type: "button", class: "btn sm line copy-uid-btn", onClick: vm.copyUserId }, "复制用户 ID"),
+        ]),
+      ]),
+      e("div", { class: "kv profile-nick-row" }, [
+        e("span", {}, "当前昵称"),
+        e("b", { class: "my-nickname" }, p.nickname || "未设置"),
+      ]),
+      e("div", { class: "fitem", style: "margin-top:8px" }, [
+        e("label", {}, "修改昵称（最多 24 个字，留空保存即清除昵称）"),
+        e("div", { style: "display:flex;gap:8px;flex-wrap:wrap" }, [
+          e("input", { class: "inp nick-input", style: "flex:1;min-width:150px", maxlength: 24, value: vm.nicknameDraft, onInput: (ev) => vm.nicknameDraft = ev.target.value, placeholder: "输入新昵称" }),
+          e("button", { type: "button", class: "btn sm nick-save-btn", disabled: !!vm.profileBusy, onClick: vm.updateNickname }, vm.profileBusy ? "保存中…" : "保存昵称"),
+        ]),
+      ]),
+      vm.nickErr ? e("div", { class: "err nick-err" }, vm.nickErr) : null,
+      vm.nickMsg ? e("div", { class: "auth-ok nick-msg" }, "✓ " + vm.nickMsg) : null,
+    ) : null,
+    p ? e("div", { class: "panel bind-contact-panel" },
+      e("h3", { style: "margin-top:0" }, "绑定 / 更换联系方式"),
+      e("p", { style: "font-size:12.5px;color:#5A5F6B;margin:0 0 10px;line-height:1.7" }, "邮箱注册的账号可在此绑定手机号；手机号注册的账号可在此绑定邮箱。绑定后，邮箱和手机号都能用于登录（密码或验证码）与找回密码。绑定/更换需验证当前登录密码。"),
+      e("div", { class: "bind-row bind-phone-row" }, [
+        e("div", { class: "kv" }, [e("span", {}, "当前手机号"), e("b", { class: "my-phone-val" }, p.phoneSelf || p.phone || "未绑定")]),
+        e("div", { class: "fitem" }, [e("label", {}, (p.phoneSelf || p.phone ? "更换手机号" : "绑定手机号") + " *"), e("input", { type: "tel", class: "inp bind-phone-inp", value: vm.bindPhoneVal, onInput: (ev) => vm.bindPhoneVal = ev.target.value, placeholder: "11 位手机号" })]),
+        e("div", { class: "fitem" }, [e("label", {}, "当前登录密码（验证身份）*"), e("input", { type: "password", class: "inp bind-phone-pw", value: vm.bindPhonePw, onInput: (ev) => vm.bindPhonePw = ev.target.value, placeholder: "输入当前登录密码", autocomplete: "current-password" })]),
+        e("button", { type: "button", class: "btn sm bind-phone-btn", disabled: !!vm.bindBusy, onClick: () => vm.bindContact("phone") }, vm.bindPhonePw && vm.bindPhoneVal ? "确认绑定手机号" : "绑定手机号"),
+      ]),
+      e("div", { class: "bind-row bind-email-row" }, [
+        e("div", { class: "kv" }, [e("span", {}, "当前邮箱"), e("b", { class: "my-email-val" }, p.email || "未绑定")]),
+        e("div", { class: "fitem" }, [e("label", {}, (p.email ? "更换邮箱" : "绑定邮箱") + " *"), e("input", { type: "email", class: "inp bind-email-inp", value: vm.bindEmailVal, onInput: (ev) => vm.bindEmailVal = ev.target.value, placeholder: "name@example.com" })]),
+        e("div", { class: "fitem" }, [e("label", {}, "当前登录密码（验证身份）*"), e("input", { type: "password", class: "inp bind-email-pw", value: vm.bindEmailPw, onInput: (ev) => vm.bindEmailPw = ev.target.value, placeholder: "输入当前登录密码", autocomplete: "current-password" })]),
+        e("button", { type: "button", class: "btn sm bind-email-btn", disabled: !!vm.bindBusy, onClick: () => vm.bindContact("email") }, vm.bindEmailPw && vm.bindEmailVal ? "确认绑定邮箱" : "绑定邮箱"),
+      ]),
+      vm.bindErr ? e("div", { class: "err bind-err" }, vm.bindErr) : null,
+      vm.bindMsg ? e("div", { class: "auth-ok bind-msg" }, "✓ " + vm.bindMsg) : null,
+    ) : null,
     p ? e("div", { class: "panel chg-pw-panel" },
       e("h3", { style: "margin-top:0" }, "修改登录密码"),
       e("p", { style: "font-size:12.5px;color:#6B7280;margin:0 0 10px" }, "需先验证当前登录密码；新密码要求至少 8 位，且大写字母、小写字母、数字、特殊符号至少含 3 类。修改后下次登录使用新密码。"),

@@ -14,6 +14,7 @@ public class NotifyConfig {
   public boolean smsEnabled = false;
   public boolean mockMode = true, emailChannelEnabled = true, smsChannelEnabled = true;
   public boolean regNeedCode = false, loginNeedCode = false, resetEnabled = true;
+  public boolean loginPwdEnabled = true, loginCodeEnabled = true;
   public int codeTtlSeconds = 300;
 
   public static NotifyConfig load(JdbcTemplate db, CipherProvider cipher) {
@@ -34,6 +35,8 @@ public class NotifyConfig {
     c.emailChannelEnabled = bool(m.get("email_channel_enabled"), true);
     c.smsChannelEnabled = bool(m.get("sms_channel_enabled"), true);
     c.regNeedCode = bool(m.get("reg_need_code"), false);
+    c.loginPwdEnabled = bool(m.get("login_pwd_enabled"), true);
+    c.loginCodeEnabled = bool(m.get("login_code_enabled"), true);
     c.loginNeedCode = bool(m.get("login_need_code"), false);
     c.resetEnabled = bool(m.get("reset_enabled"), true);
     c.codeTtlSeconds = m.get("code_ttl_seconds") == null ? 300 : ((Number) m.get("code_ttl_seconds")).intValue();
@@ -49,6 +52,7 @@ public class NotifyConfig {
       Map.entry("smsSignName", smsSignName), Map.entry("smsRegion", smsRegion), Map.entry("smsEnabled", smsEnabled),
       Map.entry("mockMode", mockMode), Map.entry("emailChannelEnabled", emailChannelEnabled), Map.entry("smsChannelEnabled", smsChannelEnabled),
       Map.entry("regNeedCode", regNeedCode), Map.entry("loginNeedCode", loginNeedCode), Map.entry("resetEnabled", resetEnabled),
+      Map.entry("loginPwdEnabled", loginPwdEnabled), Map.entry("loginCodeEnabled", loginCodeEnabled),
       Map.entry("codeTtlSeconds", codeTtlSeconds));
   }
   private static String str(Object o) { return o == null ? "" : String.valueOf(o); }

@@ -228,3 +228,16 @@ html,body{background-color:#F7F8FA;color:#1A1B1E}
 .media-file-link{display:inline-block;padding:10px 12px;color:#2F5BEA;font-size:13px;max-width:260px;word-break:break-all}
 .media-upload-btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px}
 .media-full-hint{font-size:12px;color:#8A90A0;padding:4px 0}
+
+/* 登录/注册方式切换胶囊 & 个人中心资料 */
+.auth-mode-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
+.auth-mode-tab{flex:1;min-width:120px;padding:9px 12px;border:1px solid #E5E7EB;border-radius:10px;background:#F8FAFC;color:#4B5563;font-size:13.5px;font-weight:600;cursor:pointer;transition:all .15s}
+.auth-mode-tab:hover{border-color:#2F5BEA;color:#2F5BEA}
+.auth-mode-tab.on{background:#2F5BEA;border-color:#2F5BEA;color:#fff}
+.auth-mode-hint{line-height:1.65}
+.profile-uid-row .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:14px;letter-spacing:.3px;word-break:break-all}
+.copy-uid-btn{flex-shrink:0}
+.bind-contact-panel .bind-row{border:1px solid #EEF0F4;border-radius:12px;padding:12px 12px 4px;margin-top:10px;background:#FAFBFC}
+.bind-contact-panel .bind-row .kv{margin-bottom:4px}
+.my-nickname{color:#1F2937}
+.nick-msg,.nick-err,.bind-msg,.bind-err{margin:6px 0 0}

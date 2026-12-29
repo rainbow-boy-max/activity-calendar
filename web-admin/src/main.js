@@ -802,17 +802,17 @@ const App = {
       if (r.json.code === 0) { toast("已保存并发布新版本（v" + r.json.data.version + "），C 端立即生效"); policyDraft.value = null; await loadPolicies() }
       else toast(r.json.message || "保存失败") }
     const msgTab = ref("channels")
-    const msgCfg = reactive({ smtpHost: "", smtpPort: 465, smtpUser: "", smtpPassword: "", smtpFromName: "", smtpSsl: true, smtpEnabled: false, smtpPassSet: false, smsAccessKey: "", smsSecret: "", smsAkMasked: "", smsSkSet: false, smsSignName: "", smsRegion: "cn-hangzhou", smsEnabled: false, mockMode: true, emailChannelEnabled: true, smsChannelEnabled: true, regNeedCode: false, loginNeedCode: false, resetEnabled: true, codeTtlSeconds: 300 })
+    const msgCfg = reactive({ smtpHost: "", smtpPort: 465, smtpUser: "", smtpPassword: "", smtpFromName: "", smtpSsl: true, smtpEnabled: false, smtpPassSet: false, smsAccessKey: "", smsSecret: "", smsAkMasked: "", smsSkSet: false, smsSignName: "", smsRegion: "cn-hangzhou", smsEnabled: false, mockMode: true, emailChannelEnabled: true, smsChannelEnabled: true, regNeedCode: false, loginNeedCode: false, resetEnabled: true, loginPwdEnabled: true, loginCodeEnabled: true, codeTtlSeconds: 300 })
     const msgTestEmail = ref(""), msgTestPhone = ref(""), msgTestTplCode = ref(""), msgTestResult = ref(""), msgTestOk = ref(true), msgSaving = ref("")
     const msgTpls = ref([]), msgTplScene = ref("REGISTER")
     function fillMsgCfg(d) {
-      Object.assign(msgCfg, { smtpHost: d.smtpHost || "", smtpPort: Number(d.smtpPort || 465), smtpUser: d.smtpUser || "", smtpPassword: "", smtpFromName: d.smtpFromName || "", smtpSsl: !!d.smtpSsl, smtpEnabled: !!d.smtpEnabled, smtpPassSet: !!d.smtpPassSet, smsAccessKey: "", smsSecret: "", smsAkMasked: d.smsAkMasked || "", smsSkSet: !!d.smsSkSet, smsSignName: d.smsSignName || "", smsRegion: d.smsRegion || "cn-hangzhou", smsEnabled: !!d.smsEnabled, mockMode: !!d.mockMode, emailChannelEnabled: d.emailChannelEnabled !== false, smsChannelEnabled: d.smsChannelEnabled !== false, regNeedCode: !!d.regNeedCode, loginNeedCode: !!d.loginNeedCode, resetEnabled: d.resetEnabled !== false, codeTtlSeconds: Number(d.codeTtlSeconds || 300) }) }
+      Object.assign(msgCfg, { smtpHost: d.smtpHost || "", smtpPort: Number(d.smtpPort || 465), smtpUser: d.smtpUser || "", smtpPassword: "", smtpFromName: d.smtpFromName || "", smtpSsl: !!d.smtpSsl, smtpEnabled: !!d.smtpEnabled, smtpPassSet: !!d.smtpPassSet, smsAccessKey: "", smsSecret: "", smsAkMasked: d.smsAkMasked || "", smsSkSet: !!d.smsSkSet, smsSignName: d.smsSignName || "", smsRegion: d.smsRegion || "cn-hangzhou", smsEnabled: !!d.smsEnabled, mockMode: !!d.mockMode, emailChannelEnabled: d.emailChannelEnabled !== false, smsChannelEnabled: d.smsChannelEnabled !== false, regNeedCode: !!d.regNeedCode, loginNeedCode: !!d.loginNeedCode, resetEnabled: d.resetEnabled !== false, loginPwdEnabled: d.loginPwdEnabled !== false, loginCodeEnabled: d.loginCodeEnabled !== false, codeTtlSeconds: Number(d.codeTtlSeconds || 300) }) }
     async function loadMsgCfg() { const r = await api("/api/b/msg/config", "GET"); if (r.json.code === 0 && r.json.data) fillMsgCfg(r.json.data) }
     async function saveMsgCfg() {
       msgSaving.value = "1"
       const body = { smtpHost: msgCfg.smtpHost, smtpPort: Number(msgCfg.smtpPort || 465), smtpUser: msgCfg.smtpUser, smtpPassword: msgCfg.smtpPassword || "", smtpFromName: msgCfg.smtpFromName, smtpSsl: !!msgCfg.smtpSsl, smtpEnabled: !!msgCfg.smtpEnabled,
         smsAccessKey: msgCfg.smsAccessKey || "", smsSecret: msgCfg.smsSecret || "", smsSignName: msgCfg.smsSignName, smsRegion: msgCfg.smsRegion || "cn-hangzhou", smsEnabled: !!msgCfg.smsEnabled, mockMode: !!msgCfg.mockMode,
-        emailChannelEnabled: !!msgCfg.emailChannelEnabled, smsChannelEnabled: !!msgCfg.smsChannelEnabled, regNeedCode: !!msgCfg.regNeedCode, loginNeedCode: !!msgCfg.loginNeedCode, resetEnabled: !!msgCfg.resetEnabled, codeTtlSeconds: Number(msgCfg.codeTtlSeconds || 300) }
+        emailChannelEnabled: !!msgCfg.emailChannelEnabled, smsChannelEnabled: !!msgCfg.smsChannelEnabled, regNeedCode: !!msgCfg.regNeedCode, loginNeedCode: !!msgCfg.loginNeedCode, resetEnabled: !!msgCfg.resetEnabled, loginPwdEnabled: !!msgCfg.loginPwdEnabled, loginCodeEnabled: !!msgCfg.loginCodeEnabled, codeTtlSeconds: Number(msgCfg.codeTtlSeconds || 300) }
       const r = await api("/api/b/msg/config", "PUT", body)
       msgSaving.value = ""
       if (r.json.code === 0) { if (r.json.data) fillMsgCfg(r.json.data); toast("消息与验证配置已保存并立即生效") }
@@ -1860,10 +1860,19 @@ function renderMsgSettings(vm) {
         ]),
       ]),
       e("div", { class: "panel" }, [
+        e("h3", { style: "margin-top:0" }, "登录方式开关（四种登录方式）"),
+        e("p", { style: "font-size:12.5px;color:#5A5F6B;line-height:1.7;margin:0 0 8px" }, "C 端登录页提供四种方式：邮箱 + 密码、邮箱 + 邮箱验证码、手机号 + 密码、手机号 + 短信验证码。下面两个开关分别控制「密码登录」与「验证码登录」整组方式的开放；邮箱验证码依赖「允许邮件通道发送」，短信验证码依赖「允许短信通道发送」。" ),
+        cb("允许【密码登录】方式（邮箱 / 手机号 + 密码）", "loginPwdEnabled", "msg-login-pwd-cb"),
+        cb("允许【验证码登录】方式（邮箱 + 邮箱验证码 / 手机号 + 短信验证码）", "loginCodeEnabled", "msg-login-code-cb"),
+        e("div", { style: "font-size:12.5px;color:#5A5F6B;line-height:1.7;margin:8px 0 0" }, "当前通道状态：" + (m.emailChannelEnabled ? "邮件通道已开启" : "邮件通道已关闭") + "；" + (m.smsChannelEnabled ? "短信通道已开启" : "短信通道未开启（手机号 + 短信验证码暂不可用）")),
+      ]),
+      e("div", { class: "panel" }, [
         e("h3", { style: "margin-top:0" }, "验证码安全与模拟开关"),
         cb("模拟发送模式（开启后不真实扣费发送，直接返回 mockCode 便于联调）", "mockMode"),
-        cb("允许邮件通道发送", "emailChannelEnabled"), cb("允许短信通道发送", "smsChannelEnabled"),
-        cb("注册账号必须填写验证码", "regNeedCode"), cb("密码登录额外要求验证码", "loginNeedCode"), cb("开放忘记密码重置功能", "resetEnabled"),
+        cb("允许邮件通道发送", "emailChannelEnabled"), cb("允许短信通道发送（手机号 + 短信验证码需要开启）", "smsChannelEnabled"),
+        cb("注册时必须填写验证码（邮箱注册走邮箱验证码 / 手机号注册走短信验证码）", "regNeedCode"),
+        cb("高安全可选：密码登录时额外再要求输入一次验证码（默认不勾；勾选后密码登录还要再收一次验证码）", "loginNeedCode"),
+        cb("开放忘记密码重置功能", "resetEnabled"),
         e("label", { class: "lbl" }, "验证码有效期（秒）"),
         e("input", { type: "number", class: "inp", value: m.codeTtlSeconds, onInput: (ev) => m.codeTtlSeconds = ev.target.value }),
         e("div", { style: "margin-top:14px" }, e("button", { class: "btn msg-save-btn", disabled: !!vm.msgSaving, onClick: vm.saveMsgCfg }, vm.msgSaving ? "保存中…" : "保存全部消息与验证配置")),
