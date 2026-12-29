@@ -6,6 +6,8 @@ import com.ac.security.AdminPrincipal;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import java.util.Map;
+import java.util.LinkedHashMap;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.*;
 
 /** 表单库：一份表单可被多个活动绑定；活动通过 form_template_id 单值引用保证同一时刻只绑 1 个表单 */
@@ -14,8 +16,18 @@ import org.springframework.web.bind.annotation.*;
 public class FormLibController {
   private final FormLibStore store;
   private final AuditWriter audit;
+  private final JdbcTemplate db;
   private final FormSchemaValidator validator = new FormSchemaValidator();
-  public FormLibController(FormLibStore store, AuditWriter audit) { this.store = store; this.audit = audit; }
+  public FormLibController(FormLibStore store, AuditWriter audit, JdbcTemplate db) { this.store = store; this.audit = audit; this.db = db; }
+
+  /** 校验并返回表单分类 ID（null 表示未分类）；非法时抛 IllegalArgumentException */
+  private Long checkFormCategory(Object raw) {
+    if (raw == null || String.valueOf(raw).isBlank() || "null".equals(String.valueOf(raw))) return null;
+    long cid;
+    try { cid = Long.parseLong(String.valueOf(raw)); } catch (Exception e) { throw new IllegalArgumentException("表单分类不合法"); }
+    Long cnt = db.queryForObject("SELECT count(*) FROM act_category WHERE id = ? AND COALESCE(scope,'ACTIVITY') = 'FORM'", Long.class, cid);
+    if (cnt == null || cnt == 0) throw new IllegalArgumentException("所选表单分类不存在");
+    return cid; }
 
   @GetMapping("")
   @Requires("activity:read")
@@ -38,20 +50,32 @@ public class FormLibController {
     if (!errs.isEmpty()) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "Schema 校验失败: " + String.join("; ", errs));
     AdminPrincipal p = (AdminPrincipal) req.getAttribute("principal");
     String kind = str(body.get("kind"));
-    long id = store.create(name, schema, Long.parseLong(p.userId()), "VOUCHER".equals(kind) ? "VOUCHER" : "REGISTER");
+    Long catId;
+    try { catId = checkFormCategory(body.get("categoryId")); } catch (IllegalArgumentException e) { return ApiResponse.fail(ErrorCode.BAD_PARAM.code, e.getMessage()); }
+    long id = store.create(name, schema, Long.parseLong(p.userId()), "VOUCHER".equals(kind) ? "VOUCHER" : "REGISTER", catId);
     audit.write(Long.parseLong(p.userId()), p.role(), "form_lib:create", "form_lib", String.valueOf(id), 0, ip(req), null, null);
     return ApiResponse.ok(store.byId(id)); }
 
   @PutMapping("/{id}")
   @Requires("form:write")
   public ApiResponse<Map<String,Object>> update(@PathVariable long id, @RequestBody Map<String,Object> body, HttpServletRequest req) {
-    if (store.byId(id) == null) return ApiResponse.fail(ErrorCode.NOT_FOUND.code, "表单不存在");
+    Map<String,Object> cur = store.byId(id);
+    if (cur == null) return ApiResponse.fail(ErrorCode.NOT_FOUND.code, "表单不存在");
     String name = str(body.get("name")), schema = str(body.get("schema"));
     if (name != null && !name.isBlank()) name = name.trim().substring(0, Math.min(128, name.trim().length())); else name = null;
-    if (schema == null) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "schema 必填");
-    List<String> errs = validator.validate(schema);
-    if (!errs.isEmpty()) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "Schema 校验失败: " + String.join("; ", errs));
-    store.update(id, name, schema);
+    // 部分更新：未传 schema 时沿用现有 schema（仅改名称/分类）
+    boolean schemaProvided = body.containsKey("schema") && schema != null;
+    if (schemaProvided) {
+      List<String> errs = validator.validate(schema);
+      if (!errs.isEmpty()) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "Schema 校验失败: " + String.join("; ", errs)); }
+    else schema = String.valueOf(cur.get("schema"));
+    Long catId;
+    if (body.containsKey("categoryId")) {
+      try { catId = checkFormCategory(body.get("categoryId")); } catch (IllegalArgumentException e) { return ApiResponse.fail(ErrorCode.BAD_PARAM.code, e.getMessage()); }
+    } else {
+      Object oldCat = cur.get("category_id");
+      catId = oldCat == null ? null : ((Number) oldCat).longValue(); }
+    store.update(id, name, schema, catId);
     AdminPrincipal p = (AdminPrincipal) req.getAttribute("principal");
     audit.write(Long.parseLong(p.userId()), p.role(), "form_lib:update", "form_lib", String.valueOf(id), 0, ip(req), null, null);
     return ApiResponse.ok(store.byId(id)); }

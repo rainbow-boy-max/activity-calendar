@@ -15,14 +15,14 @@ public class CategoryAdminController {
   private final AuditWriter audit;
   public CategoryAdminController(JdbcTemplate db, AuditWriter audit) { this.db = db; this.audit = audit; }
 
-  private static String normScope(String s) { return "DOC".equals(s) ? "DOC" : "ACTIVITY"; }
+  private static String normScope(String s) { return "DOC".equals(s) ? "DOC" : ("FORM".equals(s) ? "FORM" : "ACTIVITY"); }
   private static String bodyScope(Map<String,Object> b) { return b.get("scope") != null ? normScope(String.valueOf(b.get("scope"))) : "ACTIVITY"; }
 
   private List<Map<String,Object>> allRows(String scope) {
     scope = normScope(scope);
     String usedSub = "DOC".equals(scope)
       ? "(SELECT count(*) FROM doc_lib d WHERE d.category_id = c.id)"
-      : "(SELECT count(*) FROM act_activity a WHERE a.category_id = c.id AND a.deleted = 0)";
+      : ("FORM".equals(scope) ? "(SELECT count(*) FROM form_lib f WHERE f.category_id = c.id)" : "(SELECT count(*) FROM act_activity a WHERE a.category_id = c.id AND a.deleted = 0)");
     return db.queryForList("SELECT c.id, c.name, c.parent_id, COALESCE(c.sort,0) AS sort, COALESCE(c.status,1) AS status, " +
       usedSub + " AS used_count FROM act_category c WHERE COALESCE(c.scope,'ACTIVITY') = ? ORDER BY COALESCE(c.sort,0), c.id", scope); }
   private Map<Long, Map<String,Object>> byId(List<Map<String,Object>> rows) {
@@ -126,8 +126,8 @@ public class CategoryAdminController {
     if (kids != null && kids > 0) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "该分类下还有 " + kids + " 个子分类，请先删除或移走子分类");
     Long used = "DOC".equals(scope)
       ? db.queryForObject("SELECT count(*) FROM doc_lib WHERE category_id = ?", Long.class, id)
-      : db.queryForObject("SELECT count(*) FROM act_activity WHERE category_id = ? AND deleted = 0", Long.class, id);
-    if (used != null && used > 0) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "该分类已被 " + used + (scope.equals("DOC") ? " 篇文档使用" : " 个活动使用") + "，请先调整归属后再删除");
+      : ("FORM".equals(scope) ? db.queryForObject("SELECT count(*) FROM form_lib WHERE category_id = ?", Long.class, id) : db.queryForObject("SELECT count(*) FROM act_activity WHERE category_id = ? AND deleted = 0", Long.class, id));
+    if (used != null && used > 0) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "该分类已被 " + used + (scope.equals("DOC") ? " 篇文档使用" : (scope.equals("FORM") ? " 个表单使用" : " 个活动使用")) + "，请先调整归属后再删除");
     db.update("DELETE FROM act_category WHERE id = ?", id);
     AdminPrincipal p = (AdminPrincipal) req.getAttribute("principal");
     audit.write(Long.parseLong(p.userId()), p.role(), "category:delete", "category", String.valueOf(id), 0, req.getRemoteAddr(), null, null);

@@ -206,9 +206,9 @@ function fieldInputPreview(f) {
   return e("input", { class: "inp", type: f.type === "number" ? "number" : f.type === "date" ? "date" : f.type === "time" ? "time" : "text", disabled: true, placeholder: p.placeholder })
 }
 const FormDesigner = {
-  props: ["targetId", "mode", "backLabel"], emits: ["saved", "toast", "back"],
+  props: ["targetId", "mode", "backLabel", "categories"], emits: ["saved", "toast", "back"],
   setup(props, { emit }) {
-    const fields = ref([]), selected = ref(0), previewMode = ref(false), saving = ref(false), loading = ref(false), msg = ref("")
+    const fields = ref([]), selected = ref(0), previewMode = ref(false), saving = ref(false), loading = ref(false), msg = ref(""), categoryId = ref("")
     const formName = ref(""), usedCount = ref(0), formVersion = ref(1), loadedFor = ref(null), mobileTab = ref("canvas")
     async function load() {
       if (props.mode === "regform") {
@@ -232,6 +232,7 @@ const FormDesigner = {
         if (r.json && r.json.code === 0 && r.json.data) {
           const d = r.json.data
           formName.value = d.name || ""
+          categoryId.value = d.category_id ? String(d.category_id) : ""
           usedCount.value = Number(d.used_count || 0)
           formVersion.value = d.version || 1
           const s = typeof d.schema === "string" ? JSON.parse(d.schema) : d.schema
@@ -273,7 +274,7 @@ const FormDesigner = {
       if (!formName.value.trim()) { msg.value = "请填写表单名称"; return }
       if (!fields.value.length) { msg.value = "请至少添加一个表单字段"; return }
       saving.value = true; msg.value = ""
-      const body = { name: formName.value.trim(), schema: JSON.stringify({ fields: fields.value }) }
+      const body = { name: formName.value.trim(), schema: JSON.stringify({ fields: fields.value }), categoryId: categoryId.value || null }
       const r = await api("/api/b/form-lib/" + props.targetId, "PUT", body)
       saving.value = false
       if (r.json && r.json.code === 0) {
@@ -285,7 +286,7 @@ const FormDesigner = {
     watch(() => props.targetId, () => { if (props.targetId && String(props.targetId) !== loadedFor.value) load() })
     onMounted(load)
     const dragFieldIndex = ref(null), dragOverIdx = ref(-1)
-    return { fields, selected, previewMode, saving, loading, msg, formName, usedCount, formVersion, mobileTab, load, resetBase, addByPreset, move, dup, del, save, dragFieldIndex, dragOverIdx }
+    return { fields, selected, previewMode, saving, loading, msg, formName, categoryId, usedCount, formVersion, mobileTab, load, resetBase, addByPreset, move, dup, del, save, dragFieldIndex, dragOverIdx }
   },
   render() {
     const vm = this, sel = vm.fields[vm.selected]
@@ -298,6 +299,14 @@ const FormDesigner = {
         e("span", { class: "tag lock" }, isReg ? "注册附加字段 · v" + vm.formVersion : "已被 " + vm.usedCount + " 个活动绑定 · v" + vm.formVersion)),
       e("p", { class: "fd-sub" }, "修改保存后，所有绑定此表单的活动将立即同步使用最新字段（1 个表单可被多个活动共享）。"),
       vm.msg ? e("div", { class: "err-msg" }, vm.msg) : null,
+      !isReg ? e("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px" }, [
+        e("span", { style: "font-size:12.5px;color:#6B7280" }, "表单分类："),
+        e("select", { class: "inp fd-cat-sel", style: "width:220px;max-width:100%;padding:7px 10px", value: vm.categoryId || "", onChange: (ev) => vm.categoryId = ev.target.value }, (() => {
+          const out = [e("option", { value: "" }, "未分类")]
+          const list = vm.$props.categories || []
+          const walk = (pid, prefix) => { list.filter((c) => String(c.parentId || "") === String(pid || "")).sort((a, b) => Number(a.sort || 0) - Number(b.sort || 0)).forEach((c) => { out.push(e("option", { value: String(c.id), key: c.id }, prefix + c.name)); walk(c.id, prefix + "　└ ") }) }
+          walk(null, ""); return out })()),
+      ]) : null,
       e("div", { class: "capsules", style: "margin-top:10px" },
         e("button", { class: "capsule", onClick: vm.resetBase }, "恢复基础模板"),
         e("button", { class: "capsule blue" + (vm.previewMode ? " on" : ""), onClick: () => vm.previewMode = !vm.previewMode }, vm.previewMode ? "返回画布" : "预览表单"),
@@ -468,7 +477,7 @@ const App = {
     const uploadCoverBusy = ref(false), expForm = reactive({ activityId: "", plaintext: false, reason: "" })
     const formLibs = ref([]), editingFormId = ref(""), drawerOpen = ref(false), actCatFilter = ref("ALL")
     const bindAct = ref(null), bindFormId = ref(""), categories = ref([]), catNew = ref(""), catParentId = ref("")
-    const catModalOpen = ref(false), catScope = ref("ACTIVITY"), docCats = ref([]), docCatFilter = ref("ALL"), docSearch = ref(""), docEditFilterCat = ref("ALL"), docQuickTitle = ref(""), docQuickCat = ref(""), inlineDoc = ref(null), docBindModal = ref(null), docBindActIds = ref([])
+    const catModalOpen = ref(false), catScope = ref("ACTIVITY"), docCats = ref([]), formCats = ref([]), formCatFilter = ref("ALL"), docCatFilter = ref("ALL"), docSearch = ref(""), docEditFilterCat = ref("ALL"), docQuickTitle = ref(""), docQuickCat = ref(""), inlineDoc = ref(null), docBindModal = ref(null), docBindActIds = ref([])
     const sites = ref([]), siteEditing = ref(null), cusers = ref([]), docLibs = ref([]), docDraft = ref(null)
     const userTab = ref("list"), vouchers = ref([]), vFilterStatus = ref("ALL"), vFilterAct = ref(""), editingFormBack = ref("")
     async function loadActivities() { const r = await api("/api/b/activities", "GET"); if (r.json.code === 0) activities.value = r.json.data }
@@ -511,8 +520,9 @@ const App = {
       if (r.json.code === 0) auditLogs.value = r.json.data || []
       else { auditLogs.value = []; auditMsg.value = r.json.message || ("加载审计日志失败（HTTP " + r.status + "）") } }
     async function loadOss() { const r = await api("/api/b/oss/config", "GET"); if (r.json.code === 0) { Object.assign(ossCfg, r.json.data); ossCfg.accessKey = ""; ossCfg.secretKey = "" } }
-    function loadAll() { loadActivities(); loadRegs(); loadExports(); loadAudit(); loadOss(); loadFormLibs(); loadCategories(); loadDocCats(); loadSites(); loadDocLibs(); loadVouchers(); loadCusers() }
+    function loadAll() { loadActivities(); loadRegs(); loadExports(); loadAudit(); loadOss(); loadFormLibs(); loadCategories(); loadDocCats(); loadFormCats(); loadSites(); loadDocLibs(); loadVouchers(); loadCusers() }
         async function loadDocCats() { const r = await api("/api/b/categories?scope=DOC", "GET"); if (r.json.code === 0) docCats.value = r.json.data || [] }
+    async function loadFormCats() { const r = await api("/api/b/categories?scope=FORM", "GET"); if (r.json.code === 0) formCats.value = r.json.data || [] }
     function loadSites() { return api("/api/b/sites", "GET").then((r) => { if (r.json.code === 0) sites.value = r.json.data || [] }) }
     function loadCusers() { return api("/api/b/cusers", "GET").then((r) => { if (r.json.code === 0) cusers.value = r.json.data || [] }) }
     function loadDocLibs() { return api("/api/b/doc-lib", "GET").then((r) => { if (r.json.code === 0) docLibs.value = r.json.data || [] }) }
@@ -525,7 +535,7 @@ const App = {
       if (m === "audit") loadAudit()
       if (m === "activities") loadActivities()
       if (m === "oss") loadOss()
-      if (m === "formDesign") { loadFormLibs(); loadActivities() }
+      if (m === "formDesign") { loadFormLibs(); loadActivities(); loadFormCats() }
       if (m === "users") { loadCusers(); loadSites(); loadCategories() }
       if (m === "docs") { loadDocLibs(); loadDocCats() }
       if (m === "vouchers") { loadVouchers(); loadActivities() }
@@ -605,12 +615,15 @@ const App = {
       return set }
     function catSorted(pid) { return sortedFrom(categories.value, pid) }
     function catOptionsIndented() { return optsFromList(categories.value) }
-    function catOptionsModal() { return optsFromList(catScope.value === "DOC" ? docCats.value : categories.value) }
-    function catRowsModal() { return catScope.value === "DOC" ? docCats.value : categories.value }
+    function catsFor(scope) { return scope === "DOC" ? docCats.value : (scope === "FORM" ? formCats.value : categories.value) }
+    function catOptionsModal() { return optsFromList(catsFor(catScope.value)) }
+    function catRowsModal() { return catsFor(catScope.value) }
     function docCatOptions() { return optsFromList(docCats.value) }
+    function formCatOptions() { return optsFromList(formCats.value) }
     function catDescIds(idStr) { return descFromList(categories.value, idStr) }
     function docCatDescIds(idStr) { return descFromList(docCats.value, idStr) }
-    function writeScopeCats(scope, data) { if (scope === "DOC") docCats.value = data || []; else categories.value = data || [] }
+    function formCatDescIds(idStr) { return descFromList(formCats.value, idStr) }
+    function writeScopeCats(scope, data) { if (scope === "DOC") docCats.value = data || []; else if (scope === "FORM") formCats.value = data || []; else categories.value = data || [] }
     async function addCategory(parentIdOpt) {
       const pid = parentIdOpt !== undefined && parentIdOpt !== null && typeof parentIdOpt === "string" ? (parentIdOpt || null) : (catParentId.value || null)
       const nm = catNew.value.trim()
@@ -717,6 +730,12 @@ const App = {
     async function saveBindForm() { if (!bindAct.value) return; const r = await api("/api/b/activities/" + bindAct.value.id + "/bind-form", "PUT", { formId: bindFormId.value || null }); if (r.json.code === 0) { toast(bindFormId.value ? "绑定成功（该活动同一时刻仅使用这一个表单）" : "已解绑表单"); bindAct.value = null; await loadActivities(); await loadFormLibs() } else toast(r.json.message || "绑定失败") }
     async function bindCurrentEditorForm(fid) { if (!editingAct.value || !editingAct.value.id) { toast("请先保存活动再更换表单"); return } const r = await api("/api/b/activities/" + editingAct.value.id + "/bind-form", "PUT", { formId: fid || null }); if (r.json.code === 0) { toast("已更新绑定表单"); await loadActivities(); editActivity(r.json.data) } else toast(r.json.message || "绑定失败") }
     async function createFormLib() { const r = await api("/api/b/form-lib", "POST", { name: "新报名表单", schema: "" }); if (r.json.code === 0) { editingFormBack.value = ""; editingFormId.value = String(r.json.data.id); menu.value = "formDesign"; await loadFormLibs() } else toast(r.json.message || "创建失败") }
+    async function setFormCategory(f, catId) {
+      const r = await api("/api/b/form-lib/" + f.id, "PUT", { categoryId: catId || null })
+      if (r.json.code === 0) {
+        const nm = catId ? ((formCats.value.find((c) => String(c.id) === String(catId)) || {}).name || "已选分类") : "未分类"
+        toast("表单「" + (f.name || "") + "」已归入：" + nm); await loadFormLibs(); await loadFormCats()
+      } else toast(r.json.message || "修改表单分类失败") }
     function editFormLib(id) { editingFormId.value = String(id); menu.value = "formDesign"; drawerOpen.value = false }
     async function copyFormLib(f) { const schema = typeof f.schema === "string" ? f.schema : JSON.stringify(f.schema); const r = await api("/api/b/form-lib", "POST", { name: (f.name + "（副本）").slice(0, 120), schema }); toast(r.json.code === 0 ? "已复制为新表单，可独立编辑" : (r.json.message || "复制失败")); await loadFormLibs() }
     async function delFormLib(f) { if (!confirm("确定删除表单「" + f.name + "」吗？")) return; const r = await api("/api/b/form-lib/" + f.id, "DELETE"); toast(r.json.code === 0 ? "表单已删除" : (r.json.message || "删除失败")); await loadFormLibs() }
@@ -813,7 +832,7 @@ const App = {
       doLogin, doMfa, doChangePw, doActivateMfa, doLogout, startEnrollFlow, switchMenu, activities, filteredActs, actFilter, actCatFilter, categories, catNew, addCategory, actSearch, actMsg, savingAct, editingAct,
       newActivity, editActivity, saveActivity, goFormDesign, transitionAct, regs, filteredRegs, regFilter, regActId, loadRegs, reviewReg, openReveal, modalData, revealForm, revealResult, submitReveal,
       formLibs, editingFormId, drawerOpen, bindAct, bindFormId, openBindForm, saveBindForm, bindCurrentEditorForm, createFormLib, editFormLib, copyFormLib, delFormLib, loadFormLibs, catModalOpen, catParentId, catOptionsIndented, catSorted, catDescIds, quickAddChild, renameCategoryNode, moveCategoryToRoot, delCategoryNode, sites, siteEditing, startSiteNew, startSiteEdit, saveSiteForm, delSite, cusers, loadCusers, loadSites, toggleCuser, userTab, docLibs, docDraft, newDoc, editDoc, saveDoc, delDoc, vouchers, filteredVouchers, vFilterStatus, vFilterAct, loadVouchers, reviewVoucher, toggleSiteId, toggleDocSel, editVoucherForm, editingFormBack,
-      exportsList, expForm, applyExport, approveExport, downloadExport, ossCfg, ossTesting, ossTestResult, ossTestOk, saveOss, testOss, uploadCoverBusy, auditLogs, stats, loadActivities, loadCategories, loadExports, loadAudit, authCfg, authCfgForm, authCfgSaving, loadAuthCfg, saveAuthCfg, msgTab, msgCfg, msgTestEmail, msgTestPhone, msgTestTplCode, msgTestResult, msgTestOk, msgSaving, msgTpls, msgTplScene, loadMsgCfg, saveMsgCfg, testSmtp, testSms, loadMsgTpls, tplOf, saveMsgTpl, docCats, catScope, catOptionsModal, catRowsModal, docCatOptions, docCatDescIds, docCatFilter, docSearch, docEditFilterCat, filteredDocLibs, actDocOptionsForFilter, docQuickTitle, docQuickCat, inlineDoc, openInlineDoc, saveInlineDoc, docBindModal, docBindActIds, openDocBindActivities, saveDocBindActivities, copyDoc, quickCreateAndBindDoc, loadDocCats, deleteAct, auditQuery, auditMsg, createEditorVoucherForm, policyList, policyDraft, policySaving, loadPolicies, editPolicy, savePolicy, regSel, voucherSel, mediaPreview, bulkBusy, toggleRegSel, toggleAllRegs, bulkReviewRegs, toggleVoucherSel, toggleAllVouchers, bulkReviewVouchers, openMediaPreview, closeMediaPreview }
+      exportsList, expForm, applyExport, approveExport, downloadExport, ossCfg, ossTesting, ossTestResult, ossTestOk, saveOss, testOss, uploadCoverBusy, auditLogs, stats, loadActivities, loadCategories, loadExports, loadAudit, authCfg, authCfgForm, authCfgSaving, loadAuthCfg, saveAuthCfg, msgTab, msgCfg, msgTestEmail, msgTestPhone, msgTestTplCode, msgTestResult, msgTestOk, msgSaving, msgTpls, msgTplScene, loadMsgCfg, saveMsgCfg, testSmtp, testSms, loadMsgTpls, tplOf, saveMsgTpl, docCats, catScope, catOptionsModal, catRowsModal, docCatOptions, docCatDescIds, docCatFilter, docSearch, docEditFilterCat, filteredDocLibs, actDocOptionsForFilter, docQuickTitle, docQuickCat, inlineDoc, openInlineDoc, saveInlineDoc, docBindModal, docBindActIds, openDocBindActivities, saveDocBindActivities, copyDoc, quickCreateAndBindDoc, loadDocCats, deleteAct, auditQuery, auditMsg, createEditorVoucherForm, policyList, policyDraft, policySaving, loadPolicies, editPolicy, savePolicy, formCats, formCatFilter, loadFormCats, formCatOptions, formCatDescIds, setFormCategory, regSel, voucherSel, mediaPreview, bulkBusy, toggleRegSel, toggleAllRegs, bulkReviewRegs, toggleVoucherSel, toggleAllVouchers, bulkReviewVouchers, openMediaPreview, closeMediaPreview }
   },
   render() { if (this.bootChecking) return e("div", { class: "auth-bg" }, e("div", { class: "auth-card", style: "text-align:center;padding:44px" }, "正在恢复登录状态…")); return this.authed ? renderShell(this) : renderAuth(this) }
 }
@@ -872,7 +891,7 @@ function renderShell(vm) {
     case "registrations": view = renderRegistrations(vm); break
     case "formDesign":
       view = vm.editingFormId
-        ? h(FormDesigner, { key: vm.editingFormId, targetId: vm.editingFormId, onSaved: () => { vm.loadFormLibs(); vm.loadActivities() }, onBack: () => { const backTo = vm.editingFormBack; vm.editingFormBack = ""; if (backTo === "activityEdit") vm.menu = "activityEdit"; else { vm.editingFormId = ""; vm.loadFormLibs() } }, onToast: (t) => vm.toast(t) })
+        ? h(FormDesigner, { key: vm.editingFormId, targetId: vm.editingFormId, categories: vm.formCats, onSaved: () => { vm.loadFormLibs(); vm.loadActivities() }, onBack: () => { const backTo = vm.editingFormBack; vm.editingFormBack = ""; if (backTo === "activityEdit") vm.menu = "activityEdit"; else { vm.editingFormId = ""; vm.loadFormLibs() } }, onToast: (t) => vm.toast(t) })
         : renderFormLibList(vm)
       break
     case "users": view = renderUsersView(vm); break
@@ -1492,14 +1511,26 @@ function renderAudit(vm) {
 }
 
 function renderFormLibList(vm) {
-  const rows = (vm.formLibs || []).map((f) => {
+  const kindLabel = (f) => ((f.kind || "REGISTER") === "VOUCHER" ? "凭证表单" : "报名表单")
+  const cats = vm.formCatOptions ? vm.formCatOptions() : []
+  const flt = vm.formCatFilter || "ALL"
+  const allow = flt === "ALL" ? null : (vm.formCatDescIds ? vm.formCatDescIds(flt) : null)
+  const list = (vm.formLibs || []).filter((f) => !allow || (f.category_id != null && allow.has(String(f.category_id))))
+  const rows = list.map((f) => {
     const kind = f.kind || "REGISTER"
-    return e("div", { class: "fl-card", key: String(f.id) }, [
+    const catName = f.category_name || "未分类"
+    return e("div", { class: "fl-card form-lib-card", key: String(f.id), "data-category-id": f.category_id ? String(f.category_id) : "" }, [
       e("div", { class: "fl-h" }, [
         e("b", { style: "font-size:14.5px" }, f.name || "未命名表单"),
         e("span", { class: "tag" + (kind === "VOUCHER" ? " lock" : ""), style: "margin-left:8px" }, kind === "VOUCHER" ? "凭证表单" : "报名表单"),
+        e("span", { class: "tag form-cat-badge", style: "margin-left:6px" }, "分类：" + catName),
       ]),
-      e("div", { style: "font-size:12.5px;color:#6B7280;margin:6px 0 10px" }, "版本 v" + (f.version || 1) + " · 已被 " + Number(f.used_count || 0) + " 个活动绑定使用"),
+      e("div", { style: "font-size:12.5px;color:#6B7280;margin:6px 0 8px" }, "版本 v" + (f.version || 1) + " · 已被 " + Number(f.used_count || 0) + " 个活动绑定使用"),
+      e("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px" }, [
+        e("span", { style: "font-size:12px;color:#8A90A0" }, "归入分类："),
+        e("select", { class: "inp form-cat-quick", style: "width:auto;max-width:220px;padding:6px 8px;font-size:12.5px", value: f.category_id ? String(f.category_id) : "", onChange: (ev) => vm.setFormCategory(f, ev.target.value) },
+          [e("option", { value: "" }, "未分类")].concat(cats.map((o) => e("option", { value: o.id, key: o.id }, o.label)))),
+      ]),
       e("div", { class: "ops" }, [
         e("button", { class: "btn sm", onClick: () => vm.editFormLib(f.id) }, "设计字段"),
         e("button", { class: "btn sm line", onClick: () => vm.copyFormLib(f) }, "复制副本"),
@@ -1507,9 +1538,21 @@ function renderFormLibList(vm) {
       ]),
     ]) })
   return e("div", { class: "panel" }, [
-    e("div", { class: "panel-h" }, [e("h3", { style: "margin:0" }, "共享表单库"), e("button", { class: "btn sm form-new-btn", onClick: vm.createFormLib }, "+ 新建表单")]),
-    e("p", { style: "font-size:12.5px;color:#5A5F6B;margin:0 0 12px;line-height:1.6" }, "一个表单可绑定给多个活动，一个活动仅绑定一个报名表单。修改已绑定表单字段并保存后，所有绑定它的活动会同步生效；活动列表里点「表单(n)」可为活动绑定或更换表单。"),
-    rows.length ? e("div", { class: "fl-grid" }, rows) : e("div", { class: "empty" }, "表单库为空，点击右上角「+ 新建表单」创建"),
+    e("div", { class: "panel-h" }, [
+      e("h3", { style: "margin:0" }, "共享表单库"),
+      e("div", { class: "ops" }, [
+        e("button", { class: "btn sm line form-cat-mgr-btn", onClick: () => { vm.catScope = "FORM"; vm.catModalOpen = true; vm.loadFormCats() } }, "表单分类管理"),
+        e("button", { class: "btn sm form-new-btn", onClick: vm.createFormLib }, "+ 新建表单"),
+      ]),
+    ]),
+    e("p", { style: "font-size:12.5px;color:#5A5F6B;margin:0 0 10px;line-height:1.6" }, "一个表单可绑定给多个活动，一个活动仅绑定一个报名表单。修改已绑定表单字段并保存后，所有绑定它的活动会同步生效；活动列表里点「表单(n)」可为活动绑定或更换表单。支持三级表单分类（父分类筛选会包含其下所有子分类的表单）。"),
+    e("div", { style: "display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px" }, [
+      e("span", { style: "font-size:12.5px;color:#6B7280" }, "按分类筛选："),
+      e("select", { class: "inp form-cat-filter", style: "width:auto;max-width:260px;padding:7px 10px", value: flt, onChange: (ev) => vm.formCatFilter = ev.target.value },
+        [e("option", { value: "ALL" }, "全部表单分类")].concat(cats.map((o) => e("option", { value: o.id, key: o.id }, o.label)))),
+      e("span", { style: "font-size:12px;color:#8A90A0" }, "共 " + list.length + " 个表单" + (flt !== "ALL" ? "（含子分类）" : "")),
+    ]),
+    rows.length ? e("div", { class: "fl-grid" }, rows) : e("div", { class: "empty" }, (vm.formLibs || []).length ? "该分类下暂无表单，可切换筛选或调整表单分类" : "表单库为空，点击右上角「+ 新建表单」创建"),
   ]) }
 
 function renderCategoryModal(vm) {
@@ -1527,22 +1570,23 @@ function renderCategoryModal(vm) {
         e("button", { class: "btn sm danger cat-del-btn", onClick: () => vm.delCategoryNode(c) }, "删除"),
       ]),
     ]) })
-  const switchScope = (sc) => { vm.catScope = sc; if (sc === "DOC") vm.loadDocCats(); else vm.loadCategories() }
+  const switchScope = (sc) => { vm.catScope = sc; if (sc === "DOC") vm.loadDocCats(); else if (sc === "FORM") vm.loadFormCats(); else vm.loadCategories() }
   return e("div", { class: "modal-mask cat-modal-mask", onClick: (ev) => { if (ev.target === ev.currentTarget) vm.catModalOpen = false } },
     e("div", { class: "modal" }, [
       e("div", { style: "display:flex;justify-content:space-between;align-items:center;margin-bottom:14px" }, [
-        e("h3", { style: "margin:0" }, scope === "DOC" ? "文档分类管理" : "活动分类管理"),
+        e("h3", { style: "margin:0" }, scope === "DOC" ? "文档分类管理" : (scope === "FORM" ? "表单分类管理" : "活动分类管理")),
         e("button", { class: "btn sm line cat-close-x", onClick: () => vm.catModalOpen = false }, "✕ 关闭"),
       ]),
       e("div", { class: "capsules", style: "margin-bottom:12px" }, [
         e("button", { class: "capsule" + (scope === "ACTIVITY" ? " on" : ""), onClick: () => switchScope("ACTIVITY") }, "活动分类"),
         e("button", { class: "capsule" + (scope === "DOC" ? " on" : ""), onClick: () => switchScope("DOC") }, "文档分类"),
+        e("button", { class: "capsule" + (scope === "FORM" ? " on" : ""), onClick: () => switchScope("FORM") }, "表单分类"),
       ]),
       e("div", { style: "display:flex;gap:8px;margin-bottom:12px" }, [
         e("input", { class: "inp cat-new-inp", style: "flex:1", placeholder: "输入一级分类名称（最多支持三级树）…", value: vm.catNew || "", onInput: (ev) => vm.catNew = ev.target.value }),
         e("button", { class: "btn sm cat-add-root-btn", onClick: () => vm.addCategory("") }, "新增"),
       ]),
-      e("p", { style: "font-size:12px;color:#8A90A0;margin:0 0 8px" }, "点「+子类」可在该分类下直接添加下级；最多三级。删除非空父分类或已被占用的分类会被系统拦截提示。"),
+      e("p", { style: "font-size:12px;color:#8A90A0;margin:0 0 8px" }, scope === "FORM" ? "表单分类用于表单库归类（支持三级）；归入分类后可在表单库表单卡片上随时调整归属。删除非空父分类或仍被表单使用的分类会被系统拦截。" : "点「+子类」可在该分类下直接添加下级；最多三级。删除非空父分类或已被占用的分类会被系统拦截提示。"),
       rows.length ? e("div", { class: "cat-tree-list" }, rows) : e("div", { class: "empty" }, "暂无分类，先用上方输入框新增"),
     ])) }
 
