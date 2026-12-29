@@ -452,11 +452,11 @@ const App = {
     }
     function parseSiteIdsArr(raw) { try { const arr = JSON.parse(raw || "[]"); return Array.isArray(arr) ? arr.map((x) => String(x)) : [] } catch (e) { return [] } }
     function newActivity() {
-      editingAct.value = { id: null, title: "", summary: "", categoryId: "", category: "其他", scopeType: "", siteIds: [], voucherEnabled: false, voucherFormId: null, voucherWindow: "AFTER_REG", voucherNeedApproved: false, voucherFormOpen: false, docIds: [], coverUrl: "", location: "", contentHtml: "", quota: 100, startAt: "", endAt: "", regStartAt: "", regEndAt: "", recurEnabled: false, cycleRegMode: "UNIFIED", sessionVal: 7, sessionUnit: "DAY", restVal: 0, restUnit: "DAY", recurInterval: 1, recurUnit: "DAY", autoNext: true, recurUntil: "", limitEnabled: false, limitMax: 1, limitScope: "CYCLE", field_count: 0, form_template_id: null, form_name: "" }
+      editingAct.value = { id: null, title: "", summary: "", categoryId: "", category: "其他", scopeType: "", siteIds: [], voucherEnabled: false, voucherFormId: null, voucherWindow: "AFTER_REG", voucherNeedApproved: false, voucherFormOpen: false, docIds: [], coverUrl: "", location: "", contentHtml: "", quota: 100, startAt: "", endAt: "", regStartAt: "", regEndAt: "", regEditEnabled: true, regEditMax: 1, voucherEditEnabled: true, voucherEditMax: 1, recurEnabled: false, cycleRegMode: "UNIFIED", sessionVal: 7, sessionUnit: "DAY", restVal: 0, restUnit: "DAY", recurInterval: 1, recurUnit: "DAY", autoNext: true, recurUntil: "", limitEnabled: false, limitMax: 1, limitScope: "CYCLE", field_count: 0, form_template_id: null, form_name: "" }
       menu.value = "activityEdit"; drawerOpen.value = false; loadFormLibs(); loadCategories(); loadDocCats(); loadSites(); loadDocLibs()
     }
     function editActivity(a) {
-      editingAct.value = { id: a.id, title: a.title, summary: a.summary || "", categoryId: a.category_id ? String(a.category_id) : "", category: a.category || "其他", scopeType: a.scope_type || "PUBLIC", siteIds: parseSiteIdsArr(a.site_ids_json), voucherEnabled: Number(a.voucher_enabled || 0) === 1, voucherFormId: a.voucher_form_id ? String(a.voucher_form_id) : null, docIds: [], coverUrl: a.cover_url || "", location: a.location || "", contentHtml: a.content_html || "", quota: a.quota_total, startAt: toLocalInput(a.start_at), endAt: toLocalInput(a.end_at), regStartAt: toLocalInput(a.reg_start_at), regEndAt: toLocalInput(a.reg_end_at), voucherWindow: a.voucher_window || "AFTER_REG", voucherNeedApproved: Number(a.voucher_need_approved || 0) === 1, voucherFormOpen: false, cycleRegMode: a.cycle_reg_mode || "UNIFIED", sessionVal: splitMinToValUnit(a.session_minutes, 7).val, sessionUnit: splitMinToValUnit(a.session_minutes, 7).unit, restVal: Number(a.rest_minutes || 0) / (splitMinToValUnit(a.rest_minutes, 1).unit === "DAY" ? 1440 : 60), restUnit: a.rest_minutes ? splitMinToValUnit(a.rest_minutes, 1).unit : "DAY", recurEnabled: Number(a.recur_enabled || 0) === 1, recurInterval: Number(a.recur_interval || 1), recurUnit: a.recur_unit || "DAY", autoNext: Number(a.auto_next == null ? 1 : a.auto_next) === 1, recurUntil: toLocalInput(a.recur_until), limitEnabled: Number(a.limit_enabled || 0) === 1, limitMax: Number(a.limit_max || 1), limitScope: a.limit_scope || "CYCLE", field_count: Number(a.field_count || 0), form_template_id: a.form_template_id ? String(a.form_template_id) : null, form_name: a.form_name || "" }
+      editingAct.value = { id: a.id, title: a.title, summary: a.summary || "", categoryId: a.category_id ? String(a.category_id) : "", category: a.category || "其他", scopeType: a.scope_type || "PUBLIC", siteIds: parseSiteIdsArr(a.site_ids_json), voucherEnabled: Number(a.voucher_enabled || 0) === 1, voucherFormId: a.voucher_form_id ? String(a.voucher_form_id) : null, docIds: [], coverUrl: a.cover_url || "", location: a.location || "", contentHtml: a.content_html || "", quota: a.quota_total, startAt: toLocalInput(a.start_at), endAt: toLocalInput(a.end_at), regStartAt: toLocalInput(a.reg_start_at), regEndAt: toLocalInput(a.reg_end_at), voucherWindow: a.voucher_window || "AFTER_REG", voucherNeedApproved: Number(a.voucher_need_approved || 0) === 1, voucherFormOpen: false, regEditEnabled: Number(a.reg_edit_enabled == null ? 1 : a.reg_edit_enabled) === 1, regEditMax: Number(a.reg_edit_max || 1), voucherEditEnabled: Number(a.voucher_edit_enabled == null ? 1 : a.voucher_edit_enabled) === 1, voucherEditMax: Number(a.voucher_edit_max || 1), cycleRegMode: a.cycle_reg_mode || "UNIFIED", sessionVal: splitMinToValUnit(a.session_minutes, 7).val, sessionUnit: splitMinToValUnit(a.session_minutes, 7).unit, restVal: Number(a.rest_minutes || 0) / (splitMinToValUnit(a.rest_minutes, 1).unit === "DAY" ? 1440 : 60), restUnit: a.rest_minutes ? splitMinToValUnit(a.rest_minutes, 1).unit : "DAY", recurEnabled: Number(a.recur_enabled || 0) === 1, recurInterval: Number(a.recur_interval || 1), recurUnit: a.recur_unit || "DAY", autoNext: Number(a.auto_next == null ? 1 : a.auto_next) === 1, recurUntil: toLocalInput(a.recur_until), limitEnabled: Number(a.limit_enabled || 0) === 1, limitMax: Number(a.limit_max || 1), limitScope: a.limit_scope || "CYCLE", field_count: Number(a.field_count || 0), form_template_id: a.form_template_id ? String(a.form_template_id) : null, form_name: a.form_name || "" }
       menu.value = "activityEdit"; drawerOpen.value = false
       loadFormLibs(); loadCategories(); loadDocCats(); loadSites(); loadDocLibs()
       api("/api/b/activities/" + a.id + "/member-docs", "GET").then((r) => { if (r.json.code === 0 && editingAct.value && String(editingAct.value.id) === String(a.id)) editingAct.value.docIds = (r.json.data || []).map((d) => String(d.id)) })
@@ -477,7 +477,9 @@ const App = {
         const cp = cyclePreview(a)
         if (cp.n < 1) { actMsg.value = "当前整场时间区间内连 1 个完整单场都排不下，请延长活动结束时间或缩短单场持续时长"; savingAct.value = ""; return } }
       if (a.limitEnabled) { const lm = Number(a.limitMax); if (!(lm >= 1 && lm <= 1000)) { actMsg.value = "参与次数上限需为 1-1000 的整数"; savingAct.value = ""; return } }
-      const payload = { title: a.title, summary: a.summary, categoryId: a.categoryId || null, category: a.category || "其他", scopeType: a.scopeType, siteIds: a.siteIds || [], voucherEnabled: !!a.voucherEnabled, voucherFormId: a.voucherFormId || null, voucherWindow: a.voucherWindow || "AFTER_REG", voucherNeedApproved: !!a.voucherNeedApproved, coverUrl: a.coverUrl, location: a.location, contentHtml: a.contentHtml, quota: Number(a.quota) || 1, startAt: fromLocalInput(a.startAt), endAt: fromLocalInput(a.endAt), regStartAt: fromLocalInput(a.regStartAt), regEndAt: fromLocalInput(a.regEndAt), recurEnabled: !!a.recurEnabled, cycleRegMode: a.recurEnabled ? (a.cycleRegMode || "UNIFIED") : "UNIFIED", sessionMinutes: sessMin || 60, restMinutes: restMin, autoNext: a.autoNext !== false, recurUntil: null, limitEnabled: !!a.limitEnabled, limitMax: Number(a.limitMax) || 1, limitScope: a.limitScope || "CYCLE" }
+      if (!(Number(a.regEditMax) >= 1 && Number(a.regEditMax) <= 20)) { actMsg.value = "报名信息最多可修改次数需为 1-20 的整数"; savingAct.value = ""; return }
+      if (!(Number(a.voucherEditMax) >= 1 && Number(a.voucherEditMax) <= 20)) { actMsg.value = "凭证最多可修改次数需为 1-20 的整数"; savingAct.value = ""; return }
+      const payload = { title: a.title, summary: a.summary, categoryId: a.categoryId || null, category: a.category || "其他", scopeType: a.scopeType, siteIds: a.siteIds || [], voucherEnabled: !!a.voucherEnabled, voucherFormId: a.voucherFormId || null, voucherWindow: a.voucherWindow || "AFTER_REG", voucherNeedApproved: !!a.voucherNeedApproved, coverUrl: a.coverUrl, location: a.location, contentHtml: a.contentHtml, quota: Number(a.quota) || 1, startAt: fromLocalInput(a.startAt), endAt: fromLocalInput(a.endAt), regStartAt: fromLocalInput(a.regStartAt), regEndAt: fromLocalInput(a.regEndAt), recurEnabled: !!a.recurEnabled, cycleRegMode: a.recurEnabled ? (a.cycleRegMode || "UNIFIED") : "UNIFIED", sessionMinutes: sessMin || 60, restMinutes: restMin, autoNext: a.autoNext !== false, regEditEnabled: a.regEditEnabled !== false, regEditMax: Number(a.regEditMax) || 1, voucherEditEnabled: a.voucherEditEnabled !== false, voucherEditMax: Number(a.voucherEditMax) || 1, recurUntil: null, limitEnabled: !!a.limitEnabled, limitMax: Number(a.limitMax) || 1, limitScope: a.limitScope || "CYCLE" }
       const r = a.id ? await api("/api/b/activities/" + a.id, "PUT", payload) : await api("/api/b/activities", "POST", payload)
       if (r.json.code !== 0) { actMsg.value = r.json.message || "保存失败"; savingAct.value = ""; return }
       const saved = r.json.data
@@ -1099,6 +1101,29 @@ function renderActivityEdit(vm) {
         ]),
       ]) })() : e("p", { style: "font-size:12px;color:#6B7280;margin:6px 0 0" }, "勾选上方开关后，这里会显示凭证表单选择、新建与内嵌字段设计器。"),
   ])
+  const editRuleCard = e("div", { class: "panel" }, [
+    e("h3", { style: "margin-top:0" }, "提交后修改规则（二次审核）"),
+    e("p", { style: "font-size:12.5px;color:#5A5F6B;margin:0 0 10px;line-height:1.65" }, "控制用户报名/提交凭证后是否还能修改、允许修改几次。修改成功后状态会自动回到「待审核」，需管理员再次审核；被驳回的报名/凭证可修改重提（不占凭证修改次数）。"),
+    e("label", { class: "voucher-lbl", style: "display:block;margin-bottom:4px" }, [
+      e("input", { type: "checkbox", class: "reg-edit-enabled-cb", checked: a.regEditEnabled !== false, onChange: (ev) => a.regEditEnabled = ev.target.checked }),
+      " 允许用户修改报名信息（提交后）",
+    ]),
+    a.regEditEnabled !== false ? e("div", { class: "fld", style: "margin-bottom:6px" }, [
+      e("label", { class: "lbl", style: "margin-top:0" }, "报名信息最多可修改次数（1-20）"),
+      e("input", { type: "number", min: 1, max: 20, class: "inp reg-edit-max-inp", value: a.regEditMax, onInput: (ev) => a.regEditMax = ev.target.value }),
+    ]) : null,
+    e("p", { style: "font-size:11.5px;color:#8A90A0;margin:2px 0 12px;line-height:1.6" }, "报名信息修改截止：报名截止时间前（未设置报名截止则至活动结束前）。每次保存修改计 1 次。"),
+    e("div", { style: "border-top:1px dashed #E5E7EB;margin:10px 0 10px;padding-top:10px" }),
+    e("label", { class: "voucher-lbl", style: "display:block;margin-bottom:4px" }, [
+      e("input", { type: "checkbox", class: "voucher-edit-enabled-cb", checked: a.voucherEditEnabled !== false, onChange: (ev) => a.voucherEditEnabled = ev.target.checked }),
+      " 允许用户修改已上传的活动凭证（提交后）",
+    ]),
+    a.voucherEditEnabled !== false ? e("div", { class: "fld", style: "margin-bottom:6px" }, [
+      e("label", { class: "lbl", style: "margin-top:0" }, "凭证最多可修改次数（1-20）"),
+      e("input", { type: "number", min: 1, max: 20, class: "inp voucher-edit-max-inp", value: a.voucherEditMax, onInput: (ev) => a.voucherEditMax = ev.target.value }),
+    ]) : null,
+    e("p", { style: "font-size:11.5px;color:#8A90A0;margin:2px 0 0;line-height:1.6" }, "凭证修改截止：凭证收集结束（活动结束 / 当前场次结束）前。每次修改提交计 1 次并回到「待审核」。被驳回的凭证可修改后重提，不占修改次数。"),
+  ])
   const docList = (a.docIds || [])
   const editCatOpts = [e("option", { value: "ALL" }, "全部文档分类")].concat(vm.docCatOptions().map((o) => e("option", { value: o.id, key: o.id }, o.label)))
   const qCatOpts = [e("option", { value: "" }, "归入分类（可选）")].concat(vm.docCatOptions().map((o) => e("option", { value: o.id, key: o.id }, o.label)))
@@ -1203,7 +1228,7 @@ function renderActivityEdit(vm) {
           e("div", { class: "upload-box", onClick: uploadCover }, vm.uploadCoverBusy ? "图片上传中…" : (a.coverUrl ? "点击更换头图" : "点击上传封面头图")),
           e("label", { class: "lbl" }, "活动公开图文介绍（富文本，支持直接粘贴图片）"),
           h(RichEditor, { modelValue: a.contentHtml, "onUpdate:modelValue": (v) => a.contentHtml = v })),
-        voucherCard, docCard, formCard),
+        voucherCard, editRuleCard, docCard, formCard),
       e("div", {},
         scopeCard, ruleCard,
         e("div", { class: "panel" },
@@ -1547,9 +1572,10 @@ function renderVouchersAdminView(vm) {
     e("div", { style: "background:#F8FAFC;border-radius:8px;padding:8px 10px;margin-bottom:10px;font-size:13px" },
       Object.keys(v.data || {}).length ? Object.keys(v.data).map((k) => {
         const raw = String(v.data[k] == null ? "" : v.data[k])
+        const label = (v.fieldLabels && v.fieldLabels[k]) || k
         const parts = raw.split(",").map((x) => x.trim()).filter(Boolean)
-        if (parts.length && parts.every((x) => x.startsWith("/api/c/media/item/"))) return e("div", { class: "kv", key: k, style: "flex-wrap:wrap;gap:6px" }, [e("span", {}, k + "（" + parts.length + " 个文件）：")].concat(parts.map((u, idx) => e("a", { key: k + "_" + idx, href: u, target: "_blank", style: "color:#2F5BEA;margin-right:10px;white-space:nowrap" }, "文件" + (idx + 1) + "（" + u.slice(-10) + "）↗"))))
-        return e("div", { class: "kv", key: k }, k + "：" + (raw || "—")) }) : e("span", { style: "color:#8A90A0" }, "无文本内容")),
+        if (parts.length && parts.every((x) => x.startsWith("/api/c/media/item/"))) return e("div", { class: "kv v-field-row", key: k, style: "flex-wrap:wrap;gap:6px" }, [e("span", {}, label + "（" + parts.length + " 个文件）：")].concat(parts.map((u, idx) => e("a", { key: k + "_" + idx, href: u, target: "_blank", style: "color:#2F5BEA;margin-right:10px;white-space:nowrap" }, "文件" + (idx + 1) + " ↗"))))
+        return e("div", { class: "kv v-field-row", key: k }, label + "：" + (raw || "—")) }) : e("span", { style: "color:#8A90A0" }, "无文本内容")),
     v.review_note ? e("div", { style: "font-size:12px;color:#B45309;margin-bottom:8px" }, "审核备注：" + v.review_note) : null,
     v.status !== "APPROVED" ? e("div", { class: "ops" }, [
       e("button", { class: "btn sm okb voucher-pass-btn", onClick: () => vm.reviewVoucher(v, true) }, "审核通过"),

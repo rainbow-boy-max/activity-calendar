@@ -95,7 +95,7 @@ public class ActivityAdminController {
     if (body.get("categoryId") != null) {
       String ce = extra.applyCategory(id, body.get("categoryId"), null);
       if (ce != null) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, ce); }
-    if (body.keySet().stream().anyMatch(k -> k.startsWith("recur") || k.equals("autoNext") || k.startsWith("limit") || k.startsWith("sessionMinutes") || k.startsWith("restMinutes") || k.startsWith("cycleReg"))) extra.applyRulesMerged(id, body, cur);
+    if (body.keySet().stream().anyMatch(k -> k.startsWith("recur") || k.equals("autoNext") || k.startsWith("limit") || k.startsWith("sessionMinutes") || k.startsWith("restMinutes") || k.startsWith("cycleReg") || k.startsWith("regEdit") || k.startsWith("voucherEdit"))) extra.applyRulesMerged(id, body, cur);
     if (body.containsKey("voucherEnabled") || body.containsKey("voucherWindow") || body.containsKey("voucherNeedApproved")) {
       Long vf = body.get("voucherFormId") == null ? null : Long.valueOf(String.valueOf(body.get("voucherFormId")));
       Boolean needAp = body.get("voucherNeedApproved") == null ? null : Boolean.valueOf(String.valueOf(body.get("voucherNeedApproved")));

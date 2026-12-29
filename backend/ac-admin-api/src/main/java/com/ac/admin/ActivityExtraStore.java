@@ -81,6 +81,10 @@ public class ActivityExtraStore {
     if (te != null) return te;
     String cm = body.get("cycleRegMode") != null ? String.valueOf(body.get("cycleRegMode")) : (cur != null && cur.get("cycle_reg_mode") != null ? String.valueOf(cur.get("cycle_reg_mode")) : "UNIFIED");
     if (!"UNIFIED".equals(cm) && !"PER_CYCLE".equals(cm)) return "周期报名方式仅支持 UNIFIED（统一报名）或 PER_CYCLE（每期独立截止）";
+    Integer remMax = body.get("regEditMax") != null ? Integer.valueOf(String.valueOf(body.get("regEditMax"))) : (cur != null && cur.get("reg_edit_max") != null ? ((Number) cur.get("reg_edit_max")).intValue() : 1);
+    if (remMax == null || remMax < 1 || remMax > 20) return "报名信息最多可修改次数需为 1-20 的整数";
+    Integer vemMax = body.get("voucherEditMax") != null ? Integer.valueOf(String.valueOf(body.get("voucherEditMax"))) : (cur != null && cur.get("voucher_edit_max") != null ? ((Number) cur.get("voucher_edit_max")).intValue() : 1);
+    if (vemMax == null || vemMax < 1 || vemMax > 20) return "凭证最多可修改次数需为 1-20 的整数";
     boolean lim = body.containsKey("limitEnabled") ? Boolean.TRUE.equals(body.get("limitEnabled")) : (cur != null && ((Number) cur.getOrDefault("limit_enabled", 0)).intValue() == 1);
     Integer lm = body.get("limitMax") != null ? Integer.valueOf(String.valueOf(body.get("limitMax"))) : (cur != null ? ((Number) cur.getOrDefault("limit_max", 1)).intValue() : 1);
     if (lim && (lm == null || lm < 1 || lm > 1000)) return "开启限制参与次数后，次数上限需为 1-1000 的整数";
@@ -92,6 +96,10 @@ public class ActivityExtraStore {
     java.util.Map<String,Object> merged = new java.util.HashMap<>();
     merged.put("recurEnabled", body.containsKey("recurEnabled") ? body.get("recurEnabled") : ((Number) cur.getOrDefault("recur_enabled", 0)).intValue() == 1);
     merged.put("cycleRegMode", body.containsKey("cycleRegMode") ? body.get("cycleRegMode") : cur.getOrDefault("cycle_reg_mode", "UNIFIED"));
+    merged.put("regEditEnabled", body.containsKey("regEditEnabled") ? body.get("regEditEnabled") : ((Number) cur.getOrDefault("reg_edit_enabled", 1)).intValue() == 1);
+    merged.put("regEditMax", body.containsKey("regEditMax") ? body.get("regEditMax") : cur.getOrDefault("reg_edit_max", 1));
+    merged.put("voucherEditEnabled", body.containsKey("voucherEditEnabled") ? body.get("voucherEditEnabled") : ((Number) cur.getOrDefault("voucher_edit_enabled", 1)).intValue() == 1);
+    merged.put("voucherEditMax", body.containsKey("voucherEditMax") ? body.get("voucherEditMax") : cur.getOrDefault("voucher_edit_max", 1));
     merged.put("sessionMinutes", body.containsKey("sessionMinutes") ? body.get("sessionMinutes") : cur.get("session_minutes"));
     merged.put("restMinutes", body.containsKey("restMinutes") ? body.get("restMinutes") : cur.getOrDefault("rest_minutes", 0));
     merged.put("recurInterval", body.containsKey("recurInterval") ? body.get("recurInterval") : cur.getOrDefault("recur_interval", 1));
@@ -120,8 +128,12 @@ public class ActivityExtraStore {
       until = null; unit = "DAY"; iv = Math.max(1, (int) Math.round(((smin == null ? 0 : smin) + rmin) / 1440.0));
     }
     String cmode = "PER_CYCLE".equals(String.valueOf(body.get("cycleRegMode"))) ? "PER_CYCLE" : "UNIFIED";
-    db.update("UPDATE act_activity SET recur_enabled=?, recur_interval=?, recur_unit=?, auto_next=?, recur_until=?::timestamptz, session_minutes=?, rest_minutes=?, cycle_reg_mode=?, limit_enabled=?, limit_max=?, limit_scope=? WHERE id=?",
-        recur ? 1 : 0, iv, unit, autoNext ? 1 : 0, until, recur ? smin : null, recur ? rmin : 0, recur ? cmode : "UNIFIED", lim ? 1 : 0, lm, scope, id);
+    int regEditEn = !body.containsKey("regEditEnabled") || Boolean.TRUE.equals(body.get("regEditEnabled")) ? 1 : 0;
+    int regEditMax = body.get("regEditMax") == null ? 1 : Math.max(1, Math.min(20, Integer.parseInt(String.valueOf(body.get("regEditMax")))));
+    int vEditEn = !body.containsKey("voucherEditEnabled") || Boolean.TRUE.equals(body.get("voucherEditEnabled")) ? 1 : 0;
+    int vEditMax = body.get("voucherEditMax") == null ? 1 : Math.max(1, Math.min(20, Integer.parseInt(String.valueOf(body.get("voucherEditMax")))));
+    db.update("UPDATE act_activity SET recur_enabled=?, recur_interval=?, recur_unit=?, auto_next=?, recur_until=?::timestamptz, session_minutes=?, rest_minutes=?, cycle_reg_mode=?, limit_enabled=?, limit_max=?, limit_scope=?, reg_edit_enabled=?, reg_edit_max=?, voucher_edit_enabled=?, voucher_edit_max=? WHERE id=?",
+        recur ? 1 : 0, iv, unit, autoNext ? 1 : 0, until, recur ? smin : null, recur ? rmin : 0, recur ? cmode : "UNIFIED", lim ? 1 : 0, lm, scope, regEditEn, regEditMax, vEditEn, vEditMax, id);
   }
 
   public List<Map<String,Object>> listMemberDocs(long activityId) {

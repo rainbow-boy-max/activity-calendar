@@ -94,20 +94,40 @@ public class VoucherClientController {
     String code = String.valueOf(body.get("activityCode"));
     Map<String,Object> reg = regForVoucher(code, body, auth);
     long rid = ((Number) reg.get("id")).longValue();
-    List<Map<String,Object>> r = db.queryForList("SELECT status, data_enc, review_note, updated_at FROM voucher_submission WHERE registration_id = ?", rid);
-    if (r.isEmpty()) return ApiResponse.ok(Map.of("status", "NONE", "data", Map.of(), "reviewNote", ""));
+    List<Map<String,Object>> r = db.queryForList("SELECT status, data_enc, review_note, updated_at, edit_count FROM voucher_submission WHERE registration_id = ?", rid);
+    List<Map<String,Object>> actRows = db.queryForList("SELECT voucher_edit_enabled, voucher_edit_max FROM act_activity WHERE code = ? AND deleted = 0", code);
+    int editEn = actRows.isEmpty() ? 1 : ((Number) actRows.get(0).getOrDefault("voucher_edit_enabled", 1)).intValue();
+    int editMax = actRows.isEmpty() ? 1 : ((Number) actRows.get(0).getOrDefault("voucher_edit_max", 1)).intValue();
+    if (r.isEmpty()) {
+      Map<String,Object> none = new LinkedHashMap<>();
+      none.put("status", "NONE"); none.put("data", Map.of()); none.put("reviewNote", "");
+      none.put("editEnabled", editEn == 1); none.put("editMax", editMax); none.put("editUsed", 0); none.put("editRemaining", editMax);
+      none.put("canEdit", true); none.put("editHint", "");
+      return ApiResponse.ok(none); }
     Map<String,Object> row = r.get(0);
     Map<String,Object> data = new LinkedHashMap<>();
     try { data = mapper.readValue(new String(cipher.open((String) row.get("data_enc"), "voucher.data"), StandardCharsets.UTF_8), Map.class); } catch (Exception ignored) {}
     Map<String,Object> out = new LinkedHashMap<>();
     out.put("status", row.get("status")); out.put("data", data);
     out.put("reviewNote", row.get("review_note") == null ? "" : String.valueOf(row.get("review_note")));
+    String st = String.valueOf(row.get("status"));
+    int used = ((Number) row.getOrDefault("edit_count", 0)).intValue();
+    int remaining = Math.max(0, editMax - used);
+    boolean isRejected = "REJECTED".equals(st);
+    boolean canEdit = isRejected || (editEn == 1 && remaining > 0);
+    String hint;
+    if (isRejected) hint = "凭证被驳回，可修改后重新提交（重新提交后需管理员再次审核，不占用修改次数）";
+    else if (editEn != 1) hint = "该活动已关闭已上传凭证的修改，当前凭证不可再修改";
+    else if (remaining <= 0) hint = "凭证修改次数已用完（共可修改 " + editMax + " 次），当前凭证不可再修改";
+    else hint = "修改后需管理员重新审核，还可修改 " + remaining + " 次（最多 " + editMax + " 次）";
+    out.put("editEnabled", editEn == 1); out.put("editMax", editMax); out.put("editUsed", used); out.put("editRemaining", remaining);
+    out.put("canEdit", canEdit); out.put("editHint", hint);
     return ApiResponse.ok(out); }
 
   @PostMapping("/api/c/vouchers")
   public ApiResponse<Object> submit(@RequestBody Map<String,Object> body, @RequestHeader(value="Authorization", required=false) String auth) {
     String code = String.valueOf(body.get("activityCode"));
-    List<Map<String,Object>> a = db.queryForList("SELECT id, voucher_enabled, voucher_form_id, status, voucher_window, voucher_need_approved, start_at, end_at, recur_enabled, session_minutes, rest_minutes, auto_next, reg_start_at, reg_end_at FROM act_activity WHERE code = ? AND deleted = 0", code);
+    List<Map<String,Object>> a = db.queryForList("SELECT id, voucher_enabled, voucher_form_id, status, voucher_window, voucher_need_approved, voucher_edit_enabled, voucher_edit_max, start_at, end_at, recur_enabled, session_minutes, rest_minutes, auto_next, reg_start_at, reg_end_at FROM act_activity WHERE code = ? AND deleted = 0", code);
     if (a.isEmpty()) return ApiResponse.fail(4001, "活动不存在");
     Map<String,Object> act = a.get(0);
     if (((Number) act.get("voucher_enabled")).intValue() != 1) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "该活动未开启凭证上传");
@@ -128,18 +148,29 @@ public class VoucherClientController {
     errs.addAll(MediaAnswerValidator.validate(db, sch, data, mapper));
     if (!errs.isEmpty()) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, String.join("; ", errs));
 
-    List<Map<String,Object>> cur = db.queryForList("SELECT id, status FROM voucher_submission WHERE registration_id = ?", rid);
-    if (!cur.isEmpty() && "APPROVED".equals(cur.get(0).get("status")))
-      return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "您的凭证已审核通过，不可重复修改");
+    List<Map<String,Object>> cur = db.queryForList("SELECT id, status, edit_count FROM voucher_submission WHERE registration_id = ? FOR UPDATE", rid);
+    int editInc = 0;
+    if (!cur.isEmpty()) {
+      String cst = String.valueOf(cur.get(0).get("status"));
+      if (!"REJECTED".equals(cst)) {
+        if (num(act.get("voucher_edit_enabled")) != 1)
+          return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "该活动已关闭已上传凭证的修改，不可重复修改");
+        int editMax = act.get("voucher_edit_max") == null ? 1 : ((Number) act.get("voucher_edit_max")).intValue();
+        int used = cur.get(0).get("edit_count") == null ? 0 : ((Number) cur.get(0).get("edit_count")).intValue();
+        if (used >= editMax) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "凭证修改次数已用完（最多可修改 " + editMax + " 次）");
+        editInc = 1;
+      }
+    }
     String enc;
     try { enc = cipher.seal(mapper.writeValueAsString(data).getBytes(StandardCharsets.UTF_8), "voucher.data"); }
     catch (Exception e) { return ApiResponse.fail(ErrorCode.SYSTEM.code, "凭证序列化失败"); }
-    if (cur.isEmpty()) {
+    boolean isResubmit = !cur.isEmpty();
+    if (!isResubmit) {
       long id = UUID.randomUUID().getMostSignificantBits() & Long.MAX_VALUE;
       db.update("INSERT INTO voucher_submission(id, activity_id, registration_id, data_enc, status) VALUES (?,?,?,?, 'PENDING')", id, aid, rid, enc);
     } else {
-      db.update("UPDATE voucher_submission SET data_enc = ?, status = 'PENDING', review_note = NULL, reviewed_at = NULL, updated_at = now() WHERE registration_id = ?", enc, rid); }
-    return ApiResponse.ok(Map.of("status", "PENDING", "message", "凭证已提交，请等待管理员审核")); }
+      db.update("UPDATE voucher_submission SET data_enc = ?, status = 'PENDING', review_note = NULL, reviewed_by = NULL, reviewed_at = NULL, edit_count = edit_count + ?, updated_at = now() WHERE registration_id = ?", enc, editInc, rid); }
+    return ApiResponse.ok(Map.of("status", "PENDING", "message", isResubmit ? "凭证已重新提交，请等待管理员再次审核" : "凭证已提交，请等待管理员审核")); }
 
   private static long num(Object o) { return o instanceof Number n ? n.longValue() : 0L; }
   private static long msOf(Object v) { return v instanceof java.sql.Timestamp t ? t.getTime() : num(v); }

@@ -3,6 +3,7 @@ import com.ac.common.ApiResponse;
 import com.ac.common.ErrorCode;
 import com.ac.crypto.CipherProvider;
 import com.ac.security.AdminPrincipal;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
@@ -23,7 +24,7 @@ public class VoucherAdminController {
   @GetMapping("")
   @Requires("activity:read")
   public ApiResponse<Object> list(@RequestParam(required = false) Long activityId, @RequestParam(required = false) String status) {
-    String sql = "SELECT v.id, v.activity_id, a.title AS activity_title, v.registration_id, v.data_enc, v.status, v.review_note, v.created_at, v.updated_at " +
+    String sql = "SELECT v.id, v.activity_id, a.title AS activity_title, a.voucher_form_id, v.registration_id, v.data_enc, v.status, v.review_note, v.created_at, v.updated_at, v.edit_count " +
       "FROM voucher_submission v JOIN act_activity a ON a.id = v.activity_id WHERE (?::bigint IS NULL OR v.activity_id = ?::bigint) AND (?::varchar IS NULL OR v.status = ?::varchar) ORDER BY v.updated_at DESC LIMIT 300";
     List<Map<String,Object>> rows = db.queryForList(sql, activityId, activityId, status, status);
     List<Map<String,Object>> out = new ArrayList<>();
@@ -32,6 +33,15 @@ public class VoucherAdminController {
       m.remove("data_enc");
       try { m.put("data", mapper.readValue(new String(cipher.open((String) r.get("data_enc"), "voucher.data"), StandardCharsets.UTF_8), Map.class)); }
       catch (Exception e) { m.put("data", Map.of()); }
+      Map<String,String> labels = new LinkedHashMap<>(); Map<String,String> types = new LinkedHashMap<>();
+      try {
+        Object vf = r.get("voucher_form_id");
+        if (vf != null) {
+          List<String> schs = db.queryForList("SELECT schema::text FROM form_lib WHERE id = ?", String.class, ((Number) vf).longValue());
+          if (!schs.isEmpty()) for (JsonNode f : mapper.readTree(schs.get(0)).get("fields")) {
+            String k = f.path("key").asText(); labels.put(k, f.path("label").asText(k)); types.put(k, f.path("type").asText()); } }
+      } catch (Exception ignored) {}
+      m.put("fieldLabels", labels); m.put("fieldTypes", types);
       out.add(m); }
     return ApiResponse.ok(out); }
 

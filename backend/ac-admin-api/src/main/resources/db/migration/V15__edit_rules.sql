@@ -1,0 +1,10 @@
+ALTER TABLE act_activity ADD COLUMN IF NOT EXISTS reg_edit_enabled SMALLINT NOT NULL DEFAULT 1;
+ALTER TABLE act_activity ADD COLUMN IF NOT EXISTS reg_edit_max INT NOT NULL DEFAULT 1;
+ALTER TABLE act_activity ADD COLUMN IF NOT EXISTS voucher_edit_enabled SMALLINT NOT NULL DEFAULT 1;
+ALTER TABLE act_activity ADD COLUMN IF NOT EXISTS voucher_edit_max INT NOT NULL DEFAULT 1;
+ALTER TABLE reg_registration ADD COLUMN IF NOT EXISTS edit_count INT NOT NULL DEFAULT 0;
+ALTER TABLE voucher_submission ADD COLUMN IF NOT EXISTS edit_count INT NOT NULL DEFAULT 0;
+COMMENT ON COLUMN act_activity.reg_edit_enabled IS '是否允许提交后修改报名信息（1允许/0关闭）';
+COMMENT ON COLUMN act_activity.reg_edit_max IS '报名信息最多可修改次数（1-20）';
+COMMENT ON COLUMN act_activity.voucher_edit_enabled IS '是否允许修改已提交的凭证（1允许/0关闭）';
+COMMENT ON COLUMN act_activity.voucher_edit_max IS '凭证最多可修改次数（1-20）';

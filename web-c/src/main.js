@@ -54,7 +54,7 @@ const App = {
     const regRows = ref([{ siteId: "", externalUid: "", showGuide: false }]), authErr = ref(""), authBusy = ref(false)
     const nsSiteId = ref(""), nsUid = ref(""), nsGuide = ref(false)
     const elig = ref(null), memberDocCount = ref(0), unlockedDocs = ref(null), docOpenId = ref(""), docRCode = ref(""), docTail4 = ref(""), docErr = ref("")
-    const voucher = ref({ enabled: false, fields: [] }), vCred = ref(null), vStatus = ref("NONE"), vNote = ref(""), vErr = ref(""), vMsg = ref(""), vUploading = ref({})
+    const voucher = ref({ enabled: false, fields: [] }), vEdit = ref({ canEdit: true, editHint: "" }), vCred = ref(null), vStatus = ref("NONE"), vNote = ref(""), vErr = ref(""), vMsg = ref(""), vUploading = ref({})
     const vQueryCode = ref(""), vQueryTail = ref("")
     const verifyCfg = ref({ emailEnabled: true, smsEnabled: true, regNeedCode: false, loginNeedCode: false, resetEnabled: true, mockMode: true, codeTtlSeconds: 300 })
     const loginCode = ref(""), regCode = ref(""), regCodeChannel = ref("SMS"), resetIdf = ref(""), resetCode = ref(""), resetPw = ref("")
@@ -247,6 +247,7 @@ const App = {
       const r = await api("/api/c/vouchers/view", "POST", { activityCode: current.value.code, retrieveCode: rCode.trim(), phoneTail4: tail.trim() }, false)
       if (r.code === 0) {
         vCred.value = { r: rCode.trim(), t: tail.trim() }; vStatus.value = r.data.status; vNote.value = r.data.reviewNote || ""; vErr.value = ""
+        vEdit.value = { canEdit: r.data.canEdit !== false, editHint: r.data.editHint || "", editRemaining: r.data.editRemaining, editMax: r.data.editMax }
         for (const k in vVals) { delete vVals[k] }
         if (r.data.data) Object.assign(vVals, r.data.data)
         return true }
@@ -255,7 +256,7 @@ const App = {
 
     async function loadVoucherByAccount(code) {
       const r = await api("/api/c/vouchers/view", "POST", { activityCode: code }, true)
-      if (r.code === 0) { vCred.value = { byAccount: true }; vStatus.value = r.data.status; vNote.value = r.data.reviewNote || ""; vErr.value = ""; for (const k in vVals) { delete vVals[k] } if (r.data.data) Object.assign(vVals, r.data.data) }
+      if (r.code === 0) { vCred.value = { byAccount: true }; vStatus.value = r.data.status; vNote.value = r.data.reviewNote || ""; vErr.value = ""; vEdit.value = { canEdit: r.data.canEdit !== false, editHint: r.data.editHint || "", editRemaining: r.data.editRemaining, editMax: r.data.editMax }; for (const k in vVals) { delete vVals[k] } if (r.data.data) Object.assign(vVals, r.data.data) }
       return r }
     function goQuery() { return goMyRegs() }
     async function loadMyRegs() {
@@ -273,11 +274,12 @@ const App = {
       return myRegs.value.find(r => r.code === code && r.status !== "CANCELLED" && r.status !== "REJECTED") || null }
     function toggleEditMine(r) {
       if (editMineId.value === String(r.id)) { editMineId.value = ""; return }
+      if (r && r.canEdit === false) { myMsg.value = r.editReason || "当前不可修改报名信息"; return }
       editMineId.value = String(r.id); for (const k in editMineVals) delete editMineVals[k] }
     async function saveEditMine(r) {
       myMsg.value = ""
       const r2 = await api("/api/c/account/registrations/" + r.id, "PUT", { answers: Object.assign({}, editMineVals) })
-      if (r2.code === 0) { editMineId.value = ""; myMsg.value = "报名信息已更新"; await loadMyRegs(); if (current.value && view.value === "detail") await loadDetail(current.value.code) }
+      if (r2.code === 0) { editMineId.value = ""; myMsg.value = "报名信息已更新，需管理员再次审核后生效"; await loadMyRegs(); if (current.value && view.value === "detail") await loadDetail(current.value.code) }
       else myMsg.value = r2.message || "修改失败" }
     async function cancelMineByUser(r) {
       if (!confirm("确定取消「" + r.title + "」的报名吗？取消后名额立即释放。")) return
@@ -524,7 +526,7 @@ const App = {
       formLoading, formState, formError, formVals, editVals, regExtra, vVals, consent, consentOpen, readDone, readPct, consentBox,
       submitting, success, msg, sseOn, qCode, qTail, qResult, editing, token, profile, sites, regExtraFields,
       authTab, loginIdf, loginPw, regPhone, regEmail, regPw, regRows, authErr, authBusy, nsSiteId, nsUid, nsGuide,
-      elig, memberDocCount, unlockedDocs, docOpenId, docRCode, docTail4, docErr, voucher, vCred, vStatus, vNote, vErr, vMsg, vUploading,
+      elig, memberDocCount, unlockedDocs, docOpenId, docRCode, docTail4, docErr, voucher, vEdit, vCred, vStatus, vNote, vErr, vMsg, vUploading,
       vQueryCode, vQueryTail, myMatchedActs, filtered, cdOf, fmt, fieldControl, voucherFieldControl, openAuth, goAccount, logout,
       doLogin, addRegRow, delRegRow, doRegister, addMySite, openDetail, goList, goQuery, unlockMemberDocs, loadVoucherView,
       submitReg, submitVoucher, copyCode, doQuery, startEdit, saveEdit, cancelReg,
@@ -635,21 +637,26 @@ function renderVoucherPanel(vm) {
   } else {
     const needApBlock = !!vm.voucher.needApproved && (!myReg || myReg.status !== "APPROVED")
     const winBlock = vm.voucher.windowOpen === false
-    const blocked = needApBlock || winBlock
+    const hasVoucher = vm.vStatus !== "NONE"
+    const reEditAllowed = !!(vm.vEdit && vm.vEdit.canEdit)
+    const editBlock = hasVoucher && vm.vStatus !== "REJECTED" && !reEditAllowed
+    const approvedLocked = vm.vStatus === "APPROVED" && !reEditAllowed
+    const blocked = needApBlock || winBlock || editBlock || approvedLocked
     const kids = [
       e("div", { style: "margin-bottom:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap" }, [
         e("span", { class: "status-pill" }, "凭证状态：" + stLabel),
         vm.vStatus === "APPROVED" ? e("span", { class: "ok-mini" }, "✓ 已审核通过") : null,
       ]),
       e("p", { style: "font-size:12.5px;color:#5A5F6B;background:#F8FAFF;padding:9px 11px;border-radius:8px;margin:0 0 10px;line-height:1.6" }, vm.voucher.windowHint || "报名成功后即可提交活动凭证。"),
+      vm.vEdit && vm.vEdit.editHint && hasVoucher ? e("p", { class: "v-edit-hint", style: "font-size:12.5px;color:#1E40AF;background:#EEF4FF;padding:9px 11px;border-radius:8px;margin:0 0 10px;line-height:1.6" }, vm.vEdit.editHint) : null,
       needApBlock && vm.vStatus !== "APPROVED" ? e("div", { class: "retry-box", style: "margin-bottom:10px" }, "当前报名状态为「" + (myReg.status === "PENDING" ? "待审核" : myReg.status) + "」，需报名审核通过后才能提交凭证，请稍候或联系管理员。") : null,
       vm.vStatus === "REJECTED" ? e("div", { class: "retry-box", style: "margin-bottom:12px" }, "驳回原因：" + (vm.vNote || "材料不符合要求") + "（请修改后重新提交）") : null,
-      vm.vStatus !== "APPROVED" && !blocked ? vm.voucher.fields.map((f) => e("div", { class: "fitem", key: f.key }, [
+      !blocked ? vm.voucher.fields.map((f) => e("div", { class: "fitem", key: f.key }, [
         e("label", {}, f.label, f.required ? e("span", { class: "req" }, "*") : null), vm.voucherFieldControl(f),
-      ])) : e("p", { style: "color:#16A34A" }, "凭证已审核通过并锁定。"),
+      ])) : (vm.vStatus === "APPROVED" && approvedLocked ? e("p", { style: "color:#16A34A" }, "凭证已审核通过并锁定。") : null),
       vm.vErr ? e("div", { class: "err", style: "margin-bottom:10px" }, vm.vErr) : null,
       vm.vMsg ? e("div", { class: "ok-mini", style: "margin-bottom:10px" }, "✓ " + vm.vMsg) : null,
-      vm.vStatus !== "APPROVED" && !blocked ? e("button", { class: "btn v-submit-btn", style: "width:100%;padding:12px", onClick: vm.submitVoucher }, vm.vStatus === "NONE" ? "提交活动凭证" : "保存修改并重新提交审核") : null,
+      !blocked ? e("button", { class: "btn v-submit-btn", style: "width:100%;padding:12px", onClick: vm.submitVoucher }, vm.vStatus === "NONE" ? "提交活动凭证" : "保存修改并重新提交审核") : null,
     ]
     body = e("div", { class: "v-body" }, kids)
   }
@@ -709,10 +716,11 @@ function renderCDetail(vm) {
       ]))
     }
     kids.push(e("div", { style: "margin-top:16px;display:flex;gap:10px;flex-wrap:wrap" }, [
-      e("button", { class: "btn ghost edit-mine-btn", onClick: () => vm.toggleEditMine(myAct) }, vm.editMineId === String(myAct.id) ? "收起修改" : "修改报名信息"),
+      myAct.status !== "CANCELLED" ? e("button", { class: "btn ghost edit-mine-btn", disabled: myAct.canEdit === false, style: myAct.canEdit === false ? "opacity:.45;cursor:not-allowed" : "", onClick: () => vm.toggleEditMine(myAct) }, vm.editMineId === String(myAct.id) ? "收起修改" : "修改报名信息") : null,
       myAct.status !== "CANCELLED" ? e("button", { class: "btn line", style: "color:#DC2626", onClick: () => vm.cancelMineByUser(myAct) }, "取消报名") : null,
       e("button", { class: "btn line", onClick: vm.goMyRegs }, "去「我的报名」"),
     ]))
+    kids.push(e("div", { class: "my-edit-hint", style: "margin-top:10px;font-size:12.5px;color:" + (myAct.canEdit === false ? "#DC2626" : "#6B7280") }, myAct.canEdit === false ? (myAct.editReason || "当前不可修改报名信息") : ("修改后需管理员再次审核" + (myAct.editRemaining != null ? " · 还可修改 " + myAct.editRemaining + " 次" : ""))))
     if (vm.myMsg) kids.push(e("div", { class: "auth-ok", style: "margin-top:10px" }, vm.myMsg))
     bodyPanel = e("div", { class: "panel mine-reg-panel" }, kids)
   } else if (!vm.token) {
@@ -820,9 +828,10 @@ function renderCMyRegs(vm) {
       }
       cardKids.push(e("div", { style: "margin-top:14px;display:flex;gap:10px;flex-wrap:wrap" }, [
         e("button", { class: "btn sm ghost", onClick: () => vm.openDetail({ code: r.code }) }, "查看详情 / 专属资料"),
-        r.status !== "CANCELLED" && r.status !== "REJECTED" ? e("button", { class: "btn sm line edit-mine-btn", onClick: () => vm.toggleEditMine(r) }, "修改信息") : null,
+        r.status !== "CANCELLED" ? e("button", { class: "btn sm line edit-mine-btn", disabled: r.canEdit === false, style: r.canEdit === false ? "opacity:.45;cursor:not-allowed" : "", onClick: () => vm.toggleEditMine(r) }, "修改信息") : null,
         r.status !== "CANCELLED" ? e("button", { class: "btn sm line", style: "color:#DC2626", onClick: () => vm.cancelMineByUser(r) }, "取消报名") : null,
       ]))
+      if (r.status !== "CANCELLED") cardKids.push(e("div", { class: "my-edit-hint", style: "margin-top:8px;font-size:12.5px;color:" + (r.canEdit === false ? "#DC2626" : "#6B7280") }, r.canEdit === false ? (r.editReason || "当前不可修改报名信息") : ("修改后需管理员再次审核" + (r.editRemaining != null ? " · 还可修改 " + r.editRemaining + " 次" : ""))))
       kids.push(e("div", { class: "panel my-reg-card", key: r.id }, cardKids))
     })
   }

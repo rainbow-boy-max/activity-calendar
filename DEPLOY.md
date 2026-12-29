@@ -54,7 +54,7 @@ docker compose logs -f ac-admin-api | tail -50     # 看到 Started AdminApiAppl
 - C 端页面：`http://<服务器地址>:8080/`
 - 管理后台：`http://<服务器地址>:8080/admin/`
 
-> 首次启动时 `ac-admin-api` 会自动执行 Flyway 数据库迁移（V1 → V14），无需手工建表。
+> 首次启动时 `ac-admin-api` 会自动执行 Flyway 数据库迁移（V1 → V15），无需手工建表。
 
 ---
 

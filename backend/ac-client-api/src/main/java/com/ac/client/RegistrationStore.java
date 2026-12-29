@@ -119,14 +119,31 @@ public class RegistrationStore {
     return viewByCode(retrieveCode, tail4);
   }
 
+  /** 校验报名信息是否允许修改（开关 / 截止时间 / 次数），返回 activity_id；须在事务内调用 */
+  private long assertRegEditAllowed(long regId) {
+    List<Map<String,Object>> regs = db.queryForList("SELECT activity_id, status, edit_count FROM reg_registration WHERE id = ? AND deleted = 0 FOR UPDATE", regId);
+    if (regs.isEmpty()) throw new BizException(ErrorCode.NOT_FOUND.code, "报名记录不存在");
+    Map<String,Object> reg = regs.get(0);
+    long aid = ((Number) reg.get("activity_id")).longValue();
+    String regStatus = String.valueOf(reg.get("status"));
+    if ("CANCELLED".equals(regStatus)) throw new BizException(ErrorCode.REG_CLOSED.code, "报名已取消，不可修改");
+    Map<String,Object> act = db.queryForMap("SELECT status, reg_edit_enabled, reg_edit_max, reg_end_at, end_at FROM act_activity WHERE id = ?", aid);
+    if (!"PUBLISHED".equals(act.get("status"))) throw new BizException(ErrorCode.REG_CLOSED.code, "活动已结束或下架，不可修改");
+    if (((Number) act.getOrDefault("reg_edit_enabled", 1)).intValue() != 1) throw new BizException(ErrorCode.BAD_PARAM.code, "该活动已关闭报名信息修改");
+    java.sql.Timestamp dl = (java.sql.Timestamp) (act.get("reg_end_at") != null ? act.get("reg_end_at") : act.get("end_at"));
+    if (dl != null && System.currentTimeMillis() >= dl.getTime()) throw new BizException(ErrorCode.REG_CLOSED.code, "报名已截止，不能再修改报名信息");
+    int maxE = ((Number) act.getOrDefault("reg_edit_max", 1)).intValue();
+    int used = ((Number) reg.getOrDefault("edit_count", 0)).intValue();
+    if (used >= maxE) throw new BizException(ErrorCode.BAD_PARAM.code, "报名信息修改次数已用完（最多可修改 " + maxE + " 次）");
+    return aid;
+  }
+
   public Map<String,Object> updateByCode(String retrieveCode, String tail4, Map<String,Object> rawAnswers) {
     Map<String,Object> v = viewByCode(retrieveCode, tail4);
     long id = ((Number) v.get("id")).longValue();
     Map<String,String> answers = decodeAnswers(rawAnswers);
     tx.execute(st -> {
-      Long aid = db.queryForObject("SELECT activity_id FROM reg_registration WHERE id = ?", Long.class, id);
-      String status = db.queryForObject("SELECT status FROM act_activity WHERE id = ?", String.class, aid);
-      if (!"PUBLISHED".equals(status)) throw new BizException(ErrorCode.REG_CLOSED.code, "活动已结束或下架，不可修改");
+      long aid = assertRegEditAllowed(id);
       List<Map<String,Object>> ts = db.queryForList("SELECT fl.schema::text AS sch FROM act_activity a JOIN form_lib fl ON fl.id = a.form_template_id WHERE a.id = ?", aid);
       if (ts.isEmpty()) throw new BizException(4001, "该活动暂未开放报名表单");
       String schema = (String) ts.get(0).get("sch");
@@ -146,7 +163,7 @@ public class RegistrationStore {
       if (!errs.isEmpty()) throw new BizException(ErrorCode.BAD_PARAM.code, String.join("; ", errs));
       db.update("DELETE FROM reg_answer WHERE registration_id = ?", id);
       writeAnswers(id, schema, merged);
-      db.update("UPDATE reg_registration SET updated_at = now(), version = version + 1 WHERE id = ?", id);
+      db.update("UPDATE reg_registration SET updated_at = now(), version = version + 1, edit_count = edit_count + 1, status = 'PENDING', reject_reason = NULL WHERE id = ?", id);
       return null;
     });
     return viewByCode(retrieveCode, tail4);
@@ -303,9 +320,7 @@ public class RegistrationStore {
   private void applyUpdateInternal(long id, Map<String,Object> rawAnswers) {
     Map<String,String> answers = decodeAnswers(rawAnswers);
     tx.execute(st -> {
-      Long aid = db.queryForObject("SELECT activity_id FROM reg_registration WHERE id = ?", Long.class, id);
-      String status = db.queryForObject("SELECT status FROM act_activity WHERE id = ?", String.class, aid);
-      if (!"PUBLISHED".equals(status)) throw new BizException(ErrorCode.REG_CLOSED.code, "活动已结束或下架，不可修改");
+      long aid = assertRegEditAllowed(id);
       List<Map<String,Object>> ts = db.queryForList("SELECT fl.schema::text AS sch FROM act_activity a JOIN form_lib fl ON fl.id = a.form_template_id WHERE a.id = ?", aid);
       if (ts.isEmpty()) throw new BizException(4001, "该活动暂未开放报名表单");
       String schema = (String) ts.get(0).get("sch");
@@ -326,7 +341,7 @@ public class RegistrationStore {
       if (!errs.isEmpty()) throw new BizException(ErrorCode.BAD_PARAM.code, String.join("; ", errs));
       db.update("DELETE FROM reg_answer WHERE registration_id = ?", id);
       writeAnswers(id, schema, merged);
-      db.update("UPDATE reg_registration SET updated_at = now(), version = version + 1 WHERE id = ?", id);
+      db.update("UPDATE reg_registration SET updated_at = now(), version = version + 1, edit_count = edit_count + 1, status = 'PENDING', reject_reason = NULL WHERE id = ?", id);
       return null;
     });
   }
@@ -364,6 +379,23 @@ public class RegistrationStore {
           editFields.add(ef); } }
       out.put("fieldLabels", labels); out.put("editableFields", editFields);
     } catch (Exception ignored) { out.put("editableFields", List.of()); }
+    try {
+      Long aid = db.queryForObject("SELECT activity_id FROM reg_registration WHERE id = ?", Long.class, id);
+      Map<String,Object> act = db.queryForMap("SELECT status, reg_edit_enabled, reg_edit_max, reg_end_at, end_at FROM act_activity WHERE id = ?", aid);
+      Map<String,Object> reg = db.queryForMap("SELECT edit_count FROM reg_registration WHERE id = ?", id);
+      int en = ((Number) act.getOrDefault("reg_edit_enabled", 1)).intValue(), maxE = ((Number) act.getOrDefault("reg_edit_max", 1)).intValue(), used = ((Number) reg.getOrDefault("edit_count", 0)).intValue();
+      java.sql.Timestamp dl = (java.sql.Timestamp) (act.get("reg_end_at") != null ? act.get("reg_end_at") : act.get("end_at"));
+      String regStatusNow = String.valueOf(out.get("status"));
+      String reason = "";
+      if (!"PUBLISHED".equals(act.get("status"))) reason = "活动已结束或下架，不可修改";
+      else if ("CANCELLED".equals(regStatusNow)) reason = "报名已取消，不可修改";
+      else if (en != 1) reason = "该活动已关闭报名信息修改";
+      else if (dl != null && System.currentTimeMillis() >= dl.getTime()) reason = "报名已截止，不能再修改报名信息";
+      else if (used >= maxE) reason = "报名信息修改次数已用完（共可修改 " + maxE + " 次）";
+      out.put("editEnabled", en == 1); out.put("editMax", maxE); out.put("editUsed", used);
+      out.put("editRemaining", Math.max(0, maxE - used)); out.put("editUntil", dl == null ? null : dl.getTime());
+      out.put("canEdit", reason.isEmpty()); out.put("editReason", reason);
+    } catch (Exception ignored3) {}
     return out; }
 
 }
