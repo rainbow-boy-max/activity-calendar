@@ -4,7 +4,7 @@ const FONT_STACK = '"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto San
 const BRAND = "#2F5BEA", INK = "#111827", SUB = "#5A5F6B", MUTED = "#8A90A0"
 
 export function buildShareUrl(code) {
-  const origin = (typeof location !== "undefined" && location.origin) ? location.origin : "https://activity.example.com"
+  const origin = (typeof location !== "undefined" && location.origin) ? location.origin : "https://activity.miaotuntu.top"
   return origin + "/#activity=" + encodeURIComponent(String(code || ""))
 }
 
@@ -83,13 +83,17 @@ function drawQr(ctx, url, x, y, size) {
   }
 }
 
-/** 在给定 canvas 上绘制分享海报（1080×1620） */
+/** 在给定 canvas 上绘制分享海报（1080×1620；头图严格 16:9 展示，文字全部位于图片外） */
 export async function renderPoster(canvas, data, opts) {
   const W = 1080, H = 1620
   canvas.width = W; canvas.height = H
   const ctx = canvas.getContext("2d")
   if (!ctx) throw new Error("CANVAS_UNSUPPORTED")
   const skipCover = !!(opts && opts.skipCover)
+  const siteName = String(data.siteName || "活动中心").trim() || "活动中心"
+  const tagline = String(data.tagline || "").trim()
+  const siteHost = String(data.siteHost || "").trim()
+  const logoImg = (!skipCover && data.logoUrl) ? await loadImage(data.logoUrl) : null
 
   // 背景
   const bg = ctx.createLinearGradient(0, 0, 0, H)
@@ -98,15 +102,26 @@ export async function renderPoster(canvas, data, opts) {
   ctx.fillStyle = "rgba(47,91,234,0.07)"; ctx.beginPath(); ctx.arc(980, 40, 220, 0, Math.PI * 2); ctx.fill()
   ctx.beginPath(); ctx.arc(60, 620, 180, 0, Math.PI * 2); ctx.fill()
 
-  // 品牌行
+  // 品牌行：Logo（有则绘制，无则首字图标）+ 网站名称 + 域名
   ctx.textBaseline = "middle"
-  roundRect(ctx, 60, 56, 66, 66, 18); ctx.fillStyle = BRAND; ctx.fill()
-  ctx.fillStyle = "#fff"; ctx.font = "700 38px " + FONT_STACK; ctx.textAlign = "center"; ctx.fillText("活", 93, 91)
-  ctx.textAlign = "left"; ctx.fillStyle = INK; ctx.font = "700 40px " + FONT_STACK; ctx.fillText("活动日历", 146, 91)
-  ctx.textAlign = "right"; ctx.fillStyle = MUTED; ctx.font = "500 24px " + FONT_STACK; ctx.fillText("activity.example.com", 1020, 91)
+  if (logoImg) {
+    ctx.save(); roundRect(ctx, 60, 56, 66, 66, 18); ctx.clip()
+    ctx.drawImage(logoImg, 60, 56, 66, 66)
+    ctx.restore()
+  } else {
+    roundRect(ctx, 60, 56, 66, 66, 18); ctx.fillStyle = BRAND; ctx.fill()
+    ctx.fillStyle = "#fff"; ctx.font = "700 38px " + FONT_STACK; ctx.textAlign = "center"
+    ctx.fillText((siteName.slice(0, 1) || "活"), 93, 91)
+  }
+  ctx.textAlign = "left"; ctx.fillStyle = INK; ctx.font = "700 38px " + FONT_STACK
+  ctx.fillText(siteName.length > 14 ? siteName.slice(0, 14) + "…" : siteName, 146, 91)
+  if (siteHost) {
+    ctx.textAlign = "right"; ctx.fillStyle = MUTED; ctx.font = "500 24px " + FONT_STACK
+    ctx.fillText(siteHost.length > 28 ? siteHost.slice(0, 28) + "…" : siteHost, 1020, 91)
+  }
 
-  // 头图
-  const cx = 60, cy = 150, cw = 960, ch = 500
+  // 头图：严格 16:9（960×540），16:9 原图完整展示，其他比例居中裁切
+  const cx = 60, cy = 150, cw = 960, ch = 540
   ctx.save(); roundRect(ctx, cx, cy, cw, ch, 40); ctx.clip()
   const img = skipCover ? null : await loadImage(data.cover)
   if (img) {
@@ -123,51 +138,49 @@ export async function renderPoster(canvas, data, opts) {
     const t0 = String(data.title || "活动").trim().slice(0, 1) || "活"
     ctx.fillText(t0, cx + cw / 2, cy + ch / 2 - 10)
   }
-  // 头图底部渐变 + 分类胶囊
-  const ov = ctx.createLinearGradient(0, cy + ch - 160, 0, cy + ch)
-  ov.addColorStop(0, "rgba(0,0,0,0)"); ov.addColorStop(1, "rgba(0,0,0,0.42)")
-  ctx.fillStyle = ov; ctx.fillRect(cx, cy + ch - 160, cw, 160)
   ctx.restore()
-  const catTxt = String(data.category || "活动").slice(0, 12)
-  ctx.font = "600 28px " + FONT_STACK
-  const catW = Math.min(360, ctx.measureText(catTxt).width + 44)
-  roundRect(ctx, cx + 30, cy + ch - 72, catW, 48, 24); ctx.fillStyle = "rgba(255,255,255,0.92)"; ctx.fill()
-  ctx.fillStyle = BRAND; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(catTxt, cx + 30 + catW / 2, cy + ch - 47)
 
-  // 标题（最多 2 行）
-  let y = 690
-  ctx.textAlign = "left"; ctx.textBaseline = "alphabetic"; ctx.fillStyle = INK; ctx.font = "700 58px " + FONT_STACK
+  // 分类胶囊：放在头图下方，不再压在图片上
+  const catTxt = String(data.category || "活动").slice(0, 12)
+  ctx.textBaseline = "middle"; ctx.font = "600 24px " + FONT_STACK
+  const catW = Math.min(360, ctx.measureText(catTxt).width + 38)
+  roundRect(ctx, 60, 704, catW, 42, 21); ctx.fillStyle = "#EAF0FF"; ctx.fill()
+  ctx.fillStyle = BRAND; ctx.textAlign = "center"; ctx.fillText(catTxt, 60 + catW / 2, 704 + 22)
+
+  // 标题（最多 2 行，从头图下方开始，绝不与头图重叠）
+  let y = 798
+  ctx.textAlign = "left"; ctx.textBaseline = "alphabetic"; ctx.fillStyle = INK; ctx.font = "700 50px " + FONT_STACK
   const titleLines = wrapLines(ctx, data.title || "未命名活动", 960, 2)
-  for (const line of titleLines) { ctx.fillText(line, 60, y); y += 74 }
-  y += 6
+  for (const line of titleLines) { ctx.fillText(line, 60, y); y += 60 }
+  y += 4
   // 摘要（最多 2 行）
-  ctx.fillStyle = SUB; ctx.font = "400 31px " + FONT_STACK
+  ctx.fillStyle = SUB; ctx.font = "400 28px " + FONT_STACK
   const sumLines = wrapLines(ctx, data.summary || "", 960, 2)
-  for (const line of sumLines) { ctx.fillText(line, 60, y); y += 46 }
-  if (!sumLines.length) y -= 20
+  for (const line of sumLines) { ctx.fillText(line, 60, y); y += 40 }
+  if (!sumLines.length) y -= 10
 
   // 时间卡片
   const hasPeriod = !!(data.isRecur && data.periodLabel)
-  const tY = Math.max(y + 12, 1008), tH = hasPeriod ? 192 : 150
+  const tY = Math.max(y + 10, 1010), tH = hasPeriod ? 180 : 146
   roundRect(ctx, 60, tY, 960, tH, 30); ctx.fillStyle = "rgba(47,91,234,0.07)"; ctx.fill()
   ctx.strokeStyle = "rgba(47,91,234,0.16)"; ctx.lineWidth = 2; ctx.stroke()
   const labelW = 148, valX = 60 + 32 + labelW, valMax = 960 - 64 - labelW
   ctx.textBaseline = "middle"
   ctx.font = "700 27px " + FONT_STACK; ctx.fillStyle = BRAND
-  ctx.fillText("报名时间", 92, tY + 48)
-  ctx.fillText(hasPeriod ? "整场时间" : "活动时间", 92, tY + 104)
-  ctx.font = "500 27px " + FONT_STACK; ctx.fillStyle = "#1F2937"
+  ctx.fillText("报名时间", 92, tY + 44)
+  ctx.fillText(hasPeriod ? "整场时间" : "活动时间", 92, tY + 96)
+  ctx.font = "500 27px " + FONT_STACK; ctx.fillStyle = "#1F2937"; ctx.textAlign = "left"
   const regVal = (data.regStartAt ? fmtShort(data.regStartAt) : "不限开始") + " 至 " + (data.regEndAt ? fmtShort(data.regEndAt) : "活动结束")
   const rlines = wrapLines(ctx, regVal, valMax, 1)
-  ctx.fillText(rlines[0] || regVal, valX, tY + 48)
+  ctx.fillText(rlines[0] || regVal, valX, tY + 44)
   const actVal = fmtShort(data.startAt) + " 至 " + fmtShort(data.endAt)
-  ctx.fillText(actVal, valX, tY + 104)
+  ctx.fillText(wrapLines(ctx, actVal, valMax, 1)[0] || actVal, valX, tY + 96)
   if (hasPeriod) {
-    ctx.font = "500 23px " + FONT_STACK; ctx.fillStyle = SUB
+    ctx.font = "500 22px " + FONT_STACK; ctx.fillStyle = SUB
     const pl = wrapLines(ctx, "周期说明：" + data.periodLabel, valMax, 1)
-    ctx.fillText(pl[0] || ("周期说明：" + data.periodLabel), valX, tY + 154)
-    ctx.fillStyle = MUTED; ctx.font = "500 23px " + FONT_STACK
-    ctx.fillText("报名方式：" + (data.perCycleReg ? "每期独立截止" : "全周期统一报名"), 92, tY + 154)
+    ctx.fillText(pl[0] || ("周期说明：" + data.periodLabel), valX, tY + 142)
+    ctx.fillStyle = MUTED; ctx.font = "500 22px " + FONT_STACK
+    ctx.fillText("报名方式：" + (data.perCycleReg ? "每期独立截止" : "全周期统一报名"), 92, tY + 142)
   }
 
   // 二维码卡片
@@ -188,8 +201,9 @@ export async function renderPoster(canvas, data, opts) {
   let uy = qY + 222
   for (const l of urlLines) { ctx.fillText(l, 404, uy); uy += 34 }
 
-  // 页脚
+  // 页脚（使用网站名称与标语）
   ctx.textAlign = "center"; ctx.fillStyle = MUTED; ctx.font = "500 25px " + FONT_STACK
-  ctx.fillText("活动日历 · 发现值得参与的活动", W / 2, 1582)
+  const footerTxt = siteName + (tagline ? " · " + tagline : "")
+  ctx.fillText(footerTxt.length > 42 ? footerTxt.slice(0, 42) + "…" : footerTxt, W / 2, 1582)
   return canvas
 }

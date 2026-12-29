@@ -230,6 +230,29 @@ async function api(path, method = "GET", body = null, extraHeaders = {}) {
     return { status: r.status, json: j }
   } catch (x) { return { status: 0, json: { code: -1, message: "网络连接失败，请稍后重试" } } }
 }
+const MENU_ICONS = {
+  dashboard: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>',
+  activities: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2.5"/><path d="M8 3v4M16 3v4M3 10h18"/><path d="M8 14h3M8 17h6"/></svg>',
+  registrations: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="17" rx="2.5"/><path d="M9 4V3h6v1M8.5 10h7M8.5 14h7M8.5 18h4"/></svg>',
+  formDesign: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h6"/><path d="M8 8h6M8 12h4"/><path d="M16.5 13.5l4 4-3 3-4-4v-3h3z"/></svg>',
+  vouchers: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M8 12.5l2.6 2.6L16 9.5"/></svg>',
+  docs: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16.5A1.5 1.5 0 0 1 18.5 21H6.5A2.5 2.5 0 0 1 4 18.5z"/><path d="M4 18.5A2.5 2.5 0 0 1 6.5 16H20M8 7h8M8 11h5"/></svg>',
+  users: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><path d="M16 5.5a3 3 0 0 1 0 5.6M17.5 15.2c1.7.7 2.8 2.2 3.2 4.3"/></svg>',
+  siteInfo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.7 2.6 4 5.6 4 9s-1.3 6.4-4 9c-2.7-2.6-4-5.6-4-9s1.3-6.4 4-9z"/></svg>',
+  authConfig: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.6-2.7 8.2-7 10-4.3-1.8-7-5.4-7-10V6z"/><path d="M9.2 12.2l2 2 3.6-4"/></svg>',
+  msgSettings: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M4 7l8 6 8-6"/></svg>',
+  policies: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>',
+  exports: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11M8 10l4 4 4-4"/><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>',
+  oss: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18h10a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7 10.2 4 4 0 0 0 7 18z"/></svg>',
+  audit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg>',
+}
+const MENU_GROUPS = [
+  { label: "概览", items: [{ key: "dashboard", label: "工作台概览" }] },
+  { label: "活动运营", items: [{ key: "activities", label: "活动管理" }, { key: "registrations", label: "报名管理" }, { key: "formDesign", label: "表单库管理" }, { key: "vouchers", label: "活动凭证审核" }, { key: "docs", label: "专属文档库" }] },
+  { label: "用户与站点", items: [{ key: "users", label: "用户与站点" }] },
+  { label: "系统设置", items: [{ key: "siteInfo", label: "网站信息" }, { key: "authConfig", label: "登录态设置" }, { key: "msgSettings", label: "消息与验证" }, { key: "policies", label: "协议政策管理" }, { key: "oss", label: "存储与 OSS" }] },
+  { label: "数据与安全", items: [{ key: "exports", label: "导出与审批" }, { key: "audit", label: "审计日志" }] },
+]
 const ACT_STATUS_LABEL = { DRAFT: "草稿", PENDING: "待审核", PUBLISHED: "已发布", UNPUBLISHED: "已下线", ENDED: "已结束", ARCHIVED: "已归档" }
 function actStatusLabel(st, deleted) { return deleted ? "已删除" : (ACT_STATUS_LABEL[st] || st || "未知状态") }
 function parseBoundActs(f) { try { const v = f && f.bound_acts; const a = typeof v === "string" ? JSON.parse(v) : v; return Array.isArray(a) ? a : [] } catch (e) { return [] } }
@@ -486,6 +509,24 @@ const App = {
     const mfaSecret = ref(""), mfaUri = ref(""), qrSvg = ref(""), needChangeAfterEnroll = ref(false)
     const busy = ref(false), authMsg = ref(""), me = reactive({ userId: "", role: "" })
     const menu = ref("dashboard"), toastMsg = ref(""), modal = ref(null), modalData = ref(null)
+    const siteInfo = reactive({ siteName: "活动中心", logoUrl: "", tagline: "发现值得参与的活动", footerText: "" })
+    const siteForm = reactive({ siteName: "活动中心", logoUrl: "", tagline: "发现值得参与的活动", footerText: "" })
+    const siteSaving = ref("")
+    const menuCollapsed = ref((() => { try { return JSON.parse(localStorage.getItem("acMenuCollapsed") || "{}") || {} } catch (e) { return {} } })())
+    function toggleMenuGroup(label) { const cur = Object.assign({}, menuCollapsed.value); cur[label] = !cur[label]; menuCollapsed.value = cur; try { localStorage.setItem("acMenuCollapsed", JSON.stringify(cur)) } catch (e) {} }
+    function applySiteInfo(d) {
+      if (!d) return
+      siteInfo.siteName = d.siteName || "活动中心"; siteInfo.logoUrl = d.logoUrl || ""; siteInfo.tagline = d.tagline || ""; siteInfo.footerText = d.footerText || ""
+      siteForm.siteName = siteInfo.siteName; siteForm.logoUrl = siteInfo.logoUrl; siteForm.tagline = siteInfo.tagline; siteForm.footerText = siteInfo.footerText
+      try { document.title = siteInfo.siteName + " 管理后台" } catch (e) {} }
+    async function loadSiteInfo() { try { const r = await api("/api/c/site-info", "GET"); if (r.json && r.json.code === 0 && r.json.data) applySiteInfo(r.json.data) } catch (e) {} }
+    async function saveSiteInfo() {
+      siteSaving.value = "1"
+      const r = await api("/api/b/site-info", "PUT", { siteName: siteForm.siteName, logoUrl: siteForm.logoUrl, tagline: siteForm.tagline, footerText: siteForm.footerText })
+      siteSaving.value = ""
+      if (r.json.code === 0) { applySiteInfo(r.json.data); toast("网站信息已保存，全站立即生效") }
+      else toast(r.json.message || "保存失败") }
+    function uploadSiteLogo() { triggerPickImage((url) => { siteForm.logoUrl = url }) }
     let toastTimer = null
     function toast(t) { toastMsg.value = t; clearTimeout(toastTimer); toastTimer = setTimeout(() => toastMsg.value = "", 3600) }
     async function fetchMe(retryLeft = 2) {
@@ -618,7 +659,7 @@ const App = {
       if (r.json.code === 0) auditLogs.value = r.json.data || []
       else { auditLogs.value = []; auditMsg.value = r.json.message || ("加载审计日志失败（HTTP " + r.status + "）") } }
     async function loadOss() { const r = await api("/api/b/oss/config", "GET"); if (r.json.code === 0) { Object.assign(ossCfg, r.json.data); ossCfg.accessKey = ""; ossCfg.secretKey = "" } }
-    function loadAll() { loadActivities(); loadRegs(); loadExports(); loadAudit(); loadOss(); loadFormLibs(); loadCategories(); loadDocCats(); loadFormCats(); loadSites(); loadDocLibs(); loadVouchers(); loadCusers() }
+    function loadAll() { loadSiteInfo(); loadActivities(); loadRegs(); loadExports(); loadAudit(); loadOss(); loadFormLibs(); loadCategories(); loadDocCats(); loadFormCats(); loadSites(); loadDocLibs(); loadVouchers(); loadCusers() }
         async function loadDocCats() { const r = await api("/api/b/categories?scope=DOC", "GET"); if (r.json.code === 0) docCats.value = r.json.data || [] }
     async function loadFormCats() { const r = await api("/api/b/categories?scope=FORM", "GET"); if (r.json.code === 0) formCats.value = r.json.data || [] }
     function loadSites() { return api("/api/b/sites", "GET").then((r) => { if (r.json.code === 0) sites.value = r.json.data || [] }) }
@@ -926,7 +967,8 @@ const App = {
       toast(r.json.code === 0 ? "活动已删除" : (r.json.message || "删除失败"))
       if (r.json.code === 0) { await loadActivities(); await loadFormLibs() } }
     onMounted(() => { if (token.value) fetchMe() })
-    return { authed, step, username, password, otp, oldPw, newPw, mustChange, mfaSecret, mfaUri, qrSvg, busy, authMsg, me, menu, toastMsg, modal, toast,
+    loadSiteInfo()
+    return { authed, siteInfo, siteForm, siteSaving, loadSiteInfo, saveSiteInfo, uploadSiteLogo, menuCollapsed, toggleMenuGroup, step, username, password, otp, oldPw, newPw, mustChange, mfaSecret, mfaUri, qrSvg, busy, authMsg, me, menu, toastMsg, modal, toast,
       doLogin, doMfa, doChangePw, doActivateMfa, doLogout, startEnrollFlow, switchMenu, activities, filteredActs, actFilter, actCatFilter, categories, catNew, addCategory, actSearch, actMsg, savingAct, editingAct,
       newActivity, editActivity, saveActivity, goFormDesign, transitionAct, regs, filteredRegs, regFilter, regActId, regShowDeleted, loadRegs, reviewReg, openReveal, modalData, revealForm, revealResult, submitReveal,
       formLibs, editingFormId, drawerOpen, bindAct, bindFormId, openBindForm, saveBindForm, bindCurrentEditorForm, createFormLib, editFormLib, copyFormLib, delFormLib, loadFormLibs, catModalOpen, catParentId, catOptionsIndented, catSorted, catDescIds, quickAddChild, renameCategoryNode, moveCategoryToRoot, delCategoryNode, sites, siteEditing, startSiteNew, startSiteEdit, saveSiteForm, delSite, cusers, loadCusers, loadSites, toggleCuser, userTab, docLibs, docDraft, newDoc, editDoc, saveDoc, delDoc, vouchers, filteredVouchers, vFilterStatus, vFilterAct, loadVouchers, reviewVoucher, toggleSiteId, toggleDocSel, editVoucherForm, editingFormBack,
@@ -965,25 +1007,67 @@ function renderAuth(vm) {  const input = (props) => e("input", { class: "inp", .
       vm.authMsg ? e("div", { class: "err-msg" }, vm.authMsg) : null)
   }
   return e("div", { class: "auth-bg" }, e("div", { class: "auth-card" },
-    e("div", { class: "brand-row" }, e("div", { class: "brand-logo" }, "活"), e("div", {}, e("div", { class: "brand-title" }, "活动管理后台"), e("div", { class: "brand-sub" }, "等保三级对齐 · 国密字段加密 · 操作全审计"))), body))
+    e("div", { class: "brand-row" }, e("div", { class: "brand-logo" }, vm.siteInfo && vm.siteInfo.logoUrl ? e("img", { src: vm.siteInfo.logoUrl, alt: "logo" }) : (String((vm.siteInfo && vm.siteInfo.siteName) || "活").trim().slice(0, 1) || "活")), e("div", {}, e("div", { class: "brand-title" }, ((vm.siteInfo && vm.siteInfo.siteName) || "活动中心") + " 管理后台"), e("div", { class: "brand-sub" }, (vm.siteInfo && vm.siteInfo.tagline) || "等保三级对齐 · 国密字段加密 · 操作全审计"))), body))
 }
 
 function roleLabelText(r) {
   const m = { SUPER_ADMIN: "超级管理员", SYS_ADMIN: "系统管理员", SEC_ADMIN: "安全管理员", AUD_ADMIN: "审计管理员", ACT_EDITOR: "活动编辑", REG_REVIEWER: "报名审核", DATA_ANALYST: "数据查看" }
   return String(r || "").split(",").filter(Boolean).map(x => m[x.trim()] || x).join("、") }
+function renderSiteInfo(vm) {
+  const f = vm.siteForm, info = vm.siteInfo
+  const logoChar = String(f.siteName || "活").trim().slice(0, 1) || "活"
+  const logoBox = (size, cls) => e("span", { class: cls, style: "width:" + size + "px;height:" + size + "px;border-radius:" + Math.round(size * 0.26) + "px;overflow:hidden;background:linear-gradient(135deg,#2F5BEA,#6A9BFF);display:inline-grid;place-items:center;color:#fff;font-weight:700;font-size:" + Math.round(size * 0.46) + "px;flex-shrink:0" }, f.logoUrl ? e("img", { src: f.logoUrl, alt: "Logo", style: "width:100%;height:100%;object-fit:cover;display:block" }) : logoChar)
+  return e("div", {}, [
+    e("div", { class: "panel site-info-edit" }, [
+      e("div", { class: "panel-h" }, [e("h3", { style: "margin:0" }, "网站信息管理"), e("button", { class: "btn sm line site-reload-btn", onClick: vm.loadSiteInfo }, "重新加载")]),
+      e("p", { style: "font-size:12.5px;color:#5A5F6B;margin:0 0 14px;line-height:1.75" }, "统一管理全站品牌信息：网站名称、Logo、标语与页脚文案。保存后 C 端（顶栏 Logo、首页大标题、页脚、浏览器标题、分享海报）与管理端（登录页、侧边栏、浏览器标题）立即生效，无需重新打包。"),
+      e("div", { style: "display:flex;gap:22px;flex-wrap:wrap;align-items:flex-start" }, [
+        e("div", { style: "flex:1;min-width:260px" }, [
+          e("label", { class: "lbl" }, "网站名称 *"),
+          e("input", { class: "inp site-name-inp", maxlength: 32, value: f.siteName, onInput: (ev) => f.siteName = ev.target.value, placeholder: "例如：活动中心" }),
+          e("div", { style: "font-size:11.5px;color:#8A90A0;margin:4px 0 10px" }, "1-32 个字，显示在 C 端顶栏、管理端登录页/侧边栏/浏览器标题与分享海报。"),
+          e("label", { class: "lbl" }, "网站标语"),
+          e("input", { class: "inp site-tagline-inp", maxlength: 80, value: f.tagline, onInput: (ev) => f.tagline = ev.target.value, placeholder: "例如：发现值得参与的活动" }),
+          e("div", { style: "font-size:11.5px;color:#8A90A0;margin:4px 0 10px" }, "显示在 C 端首页大标题、分享海报页脚与管理端登录页副标题。"),
+          e("label", { class: "lbl" }, "页脚文案"),
+          e("input", { class: "inp site-footer-inp", maxlength: 160, value: f.footerText, onInput: (ev) => f.footerText = ev.target.value, placeholder: "例如：活动中心 · 发现值得参与的活动" }),
+          e("div", { style: "font-size:11.5px;color:#8A90A0;margin-top:4px" }, "显示在 C 端页面底部；留空则默认显示「网站名称 · 标语」。"),
+        ]),
+        e("div", { style: "width:300px;max-width:100%" }, [
+          e("label", { class: "lbl" }, "Logo 图片"),
+          e("div", { style: "display:flex;align-items:center;gap:12px;margin-bottom:10px" }, [
+            logoBox(76, "site-logo-prev"),
+            e("div", { style: "display:flex;gap:6px;flex-wrap:wrap" }, [
+              e("button", { type: "button", class: "btn sm site-logo-upload-btn", onClick: vm.uploadSiteLogo }, "上传 Logo"),
+              e("button", { type: "button", class: "btn sm line site-logo-clear-btn", onClick: () => f.logoUrl = "" }, "清除 Logo"),
+            ]),
+          ]),
+          e("input", { class: "inp site-logo-url-inp", value: f.logoUrl, onInput: (ev) => f.logoUrl = ev.target.value, placeholder: "或粘贴 Logo 图片直链 https://…" }),
+          e("div", { style: "font-size:11.5px;color:#8A90A0;margin-top:4px;line-height:1.7" }, "建议方形 Logo（≥128×128，PNG/WebP）。留空则使用网站名称首字作为图形标识；也可上传到本站或填写 https 图片直链。"),
+        ]),
+      ]),
+      e("div", { style: "margin-top:16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap" }, [
+        e("button", { class: "btn site-save-btn", disabled: !!vm.siteSaving, onClick: vm.saveSiteInfo }, vm.siteSaving ? "保存中…" : "保存网站信息"),
+        e("button", { class: "btn line site-reset-btn", onClick: () => { vm.siteForm.siteName = info.siteName; vm.siteForm.logoUrl = info.logoUrl; vm.siteForm.tagline = info.tagline; vm.siteForm.footerText = info.footerText } }, "重置为当前生效值"),
+      ]),
+    ]),
+    e("div", { class: "panel site-preview-panel" }, [
+      e("h3", { style: "margin-top:0" }, "效果预览（保存后全站生效）"),
+      e("div", { class: "site-preview-bar", style: "display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:14px 16px;border:1px solid #EEF0F4;border-radius:12px;background:#F8FAFF" }, [
+        logoBox(34, "site-preview-logo"),
+        e("b", { style: "font-size:16px" }, f.siteName || "网站名称"),
+        e("span", { style: "color:#6B7280;font-size:13px" }, f.tagline || ""),
+        e("span", { style: "margin-left:auto;color:#8A90A0;font-size:12px" }, "页脚：" + (f.footerText || ((f.siteName || "活动中心") + " · " + (f.tagline || "")))),
+      ]),
+    ]),
+  ]) }
+
 function renderShell(vm) {
-  const items = [
-    { key: "dashboard", label: "工作台概览", ico: "▦" }, { key: "activities", label: "活动管理", ico: "▤" },
-    { key: "registrations", label: "报名管理", ico: "◔" }, { key: "formDesign", label: "表单库管理", ico: "✎" },
-    { key: "users", label: "用户与站点", ico: "♙" }, { key: "docs", label: "专属文档库", ico: "▣" },
-    { key: "vouchers", label: "活动凭证审核", ico: "✔" },
-    { key: "authConfig", label: "登录态设置", ico: "⏱" }, { key: "msgSettings", label: "消息与验证", ico: "✉" }, { key: "policies", label: "协议政策管理", ico: "§" }, { key: "exports", label: "导出与审批", ico: "⇩" }, { key: "oss", label: "存储与 OSS", ico: "☁" },
-    { key: "audit", label: "审计日志", ico: "≡" },
-  ]
-  const titles = { dashboard: "工作台概览", activities: "活动管理", activityEdit: vm.editingAct && vm.editingAct.id ? "编辑活动" : "新建活动", registrations: "报名管理", formDesign: vm.editingFormId ? "编辑共享表单" : "表单库管理", users: "用户管理与站点配置", docs: "报名专属文档库", vouchers: "活动凭证收集与审核", exports: "数据导出与双人复核", oss: "对象存储（OSS）配置", authConfig: "登录态有效期设置", msgSettings: "消息通道、模板与验证设置", policies: "协议政策管理（用户协议 / 隐私政策 / 报名协议）", audit: "安全审计日志" }
+  const titles = { dashboard: "工作台概览", siteInfo: "网站信息", activities: "活动管理", activityEdit: vm.editingAct && vm.editingAct.id ? "编辑活动" : "新建活动", registrations: "报名管理", formDesign: vm.editingFormId ? "编辑共享表单" : "表单库管理", users: "用户管理与站点配置", docs: "报名专属文档库", vouchers: "活动凭证收集与审核", exports: "数据导出与双人复核", oss: "对象存储（OSS）配置", authConfig: "登录态有效期设置", msgSettings: "消息通道、模板与验证设置", policies: "协议政策管理（用户协议 / 隐私政策 / 报名协议）", audit: "安全审计日志" }
   let view
   switch (vm.menu) {
     case "dashboard": view = renderDashboard(vm); break
+    case "siteInfo": view = renderSiteInfo(vm); break
     case "activities": view = renderActivities(vm); break
     case "activityEdit": view = renderActivityEdit(vm); break
     case "registrations": view = renderRegistrations(vm); break
@@ -1003,15 +1087,25 @@ function renderShell(vm) {
     case "audit": view = renderAudit(vm); break
   }
   const menuItem = (it) => {
-    const active = vm.menu === it.key || (it.key === "activities" && vm.menu === "activityEdit") || (it.key === "formDesign" && vm.menu === "activityEdit" && false)
-    return e("div", { class: "menu-item" + (active ? " on" : ""), onClick: () => vm.switchMenu(it.key) }, e("span", { style: "width:18px;text-align:center" }, it.ico), it.label)
+    const active = vm.menu === it.key || (it.key === "activities" && vm.menu === "activityEdit")
+    return e("div", { class: "menu-item" + (active ? " on" : ""), "data-menu-key": it.key, onClick: () => vm.switchMenu(it.key) }, [
+      e("span", { class: "menu-ico", innerHTML: MENU_ICONS[it.key] || "" }),
+      e("span", { class: "menu-txt" }, it.label),
+    ])
+  }
+  const menuDom = []
+  for (const g of MENU_GROUPS) {
+    const collapsed = !!(vm.menuCollapsed && vm.menuCollapsed[g.label])
+    menuDom.push(e("div", { class: "menu-group-title" + (collapsed ? " collapsed" : ""), key: "g_" + g.label, onClick: () => vm.toggleMenuGroup(g.label) }, [
+      e("span", {}, g.label), e("span", { class: "menu-group-caret" }, collapsed ? "▸" : "▾"),
+    ]))
+    if (!collapsed) for (const it of g.items) menuDom.push(menuItem(it))
   }
   return e("div", { class: "app-shell" },
     vm.drawerOpen ? e("div", { class: "side-mask", onClick: () => vm.drawerOpen = false }) : null,
     e("aside", { class: "sidebar" + (vm.drawerOpen ? " open" : "") }, [
-      e("div", { class: "side-logo" }, e("div", { class: "brand-logo", style: "width:32px;height:32px;font-size:16px;border-radius:9px" }, "活"), e("span", {}, "活动管理系统")),
-      e("div", { class: "menu-label" }, "业务与系统管理"),
-      items.map(menuItem),
+      e("div", { class: "side-logo" }, e("div", { class: "brand-logo", style: "width:32px;height:32px;font-size:16px;border-radius:9px" }, vm.siteInfo.logoUrl ? e("img", { src: vm.siteInfo.logoUrl, alt: "logo" }) : (String(vm.siteInfo.siteName || "活").trim().slice(0, 1) || "活")), e("span", { class: "side-brand-name" }, (vm.siteInfo.siteName || "活动中心") + " 管理后台")),
+      e("div", { class: "side-menu" }, menuDom.flat()),
       e("div", { class: "side-foot" }, "SM2 / SM4 国密保护已开启"),
     ].flat()),
     e("div", { class: "main-col" },

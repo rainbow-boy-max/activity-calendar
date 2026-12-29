@@ -1,14 +1,9 @@
-FROM node:22-alpine AS build
-WORKDIR /build
-COPY web-c /build/web-c
-COPY web-admin /build/web-admin
-RUN cd /build/web-c && npm ci --no-audit --no-fund && npm run build \
- && cd /build/web-admin && npm ci --no-audit --no-fund && npm run build
-
-FROM nginx:alpine
-COPY deploy/nginx/security-headers.conf /etc/nginx/snippets/security-headers.conf
-COPY deploy/nginx/ac.conf /etc/nginx/conf.d/default.conf
-COPY --from=build /build/web-c/dist/ /usr/share/nginx/html/
-COPY --from=build /build/web-admin/dist/ /usr/share/nginx/html/admin/
+FROM docker.1ms.run/library/nginx:alpine
+COPY nginx/security-headers.conf /etc/nginx/snippets/security-headers.conf
+COPY nginx/rate-limits.conf /etc/nginx/conf.d/00-rate-limits.conf
+COPY nginx/ac.conf /etc/nginx/conf.d/default.conf
+COPY admin-static/ /usr/share/nginx/html/admin/
+COPY web-c-static/ /usr/share/nginx/html/
 RUN find /usr/share/nginx/html -name "._*" -delete && chmod -R a+rX /usr/share/nginx/html
 EXPOSE 8080
+

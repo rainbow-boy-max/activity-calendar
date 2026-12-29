@@ -304,3 +304,29 @@ input[type=checkbox]{width:18px;height:18px;accent-color:#2F5BEA}
 .form-bound-acts{word-break:break-word}
 .site-uid-preset{background:#F4F8FF;border-color:#C7D9FF}
 .site-uid-preset b{color:#2F5BEA!important;font-weight:700}
+
+/* 侧边栏分组 / 统一线性图标 / 网站信息 */
+.brand-logo{overflow:hidden}
+.brand-logo img{width:100%;height:100%;object-fit:cover;display:block}
+.side-brand-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.side-menu{flex:1;min-height:0;overflow-y:auto;margin:0 -4px;padding:0 4px 6px;scrollbar-width:thin}
+.side-menu::-webkit-scrollbar{width:4px}
+.side-menu::-webkit-scrollbar-thumb{background:#E5E7EB;border-radius:4px}
+.side-foot{margin-top:8px;flex-shrink:0}
+.menu-group{margin-bottom:4px}
+.menu-group-title{display:flex;align-items:center;justify-content:space-between;padding:10px 10px 4px;font-size:11px;font-weight:600;color:#8A90A0;letter-spacing:.6px;cursor:pointer;user-select:none;border-radius:6px}
+.menu-group-title:hover{color:#4B5563;background:#F8FAFC}
+.menu-group-title.collapsed{padding-bottom:8px}
+.menu-group-caret{font-size:10px;opacity:.7;transform:translateY(-1px)}
+.menu-item{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:10px;color:var(--muted);cursor:pointer;font-size:14px;margin-bottom:3px;transition:background .15s,color .15s;position:relative}
+.menu-item:hover{background:#F5F7FB;color:var(--ink)}
+.menu-item.on{background:var(--brand-soft);color:var(--brand);font-weight:600}
+.menu-item.on::before{content:"";position:absolute;left:0;top:9px;bottom:9px;width:3px;border-radius:3px;background:var(--brand)}
+.menu-ico{width:18px;height:18px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;color:inherit;opacity:.92}
+.menu-ico svg{width:18px;height:18px;display:block}
+.menu-txt{line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.site-info-edit .site-logo-prev img,.site-preview-logo img{width:100%;height:100%;object-fit:cover}
+.site-preview-bar{line-height:1.6}
+
+/* V31 16:9 头图预览 & 报名筛选细节 */
+.upload-prev img{width:100%;aspect-ratio:16/9;height:auto;max-height:none;object-fit:cover;display:block;background:#F1F3F7}

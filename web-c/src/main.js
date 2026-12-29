@@ -43,6 +43,7 @@ const App = {
     const submitting = ref(false), success = ref(null), msg = ref(""), nowTick = ref(Date.now()), drift = ref(0), sseOn = ref(false)
     const qCode = ref(""), qTail = ref(""), qResult = ref(null), editing = ref(false), pubKey = ref("")
     const token = ref(localStorage.getItem("acUserToken") || ""), profile = ref(null)
+    const siteInfo = ref({ siteName: "活动中心", logoUrl: "", tagline: "发现值得参与的活动", footerText: "" })
     const sites = ref([]), regExtraFields = ref([]), authTab = ref("login"), backAfterAuth = ref("")
     const loginIdf = ref(""), loginPw = ref(""), regPhone = ref(""), regEmail = ref(""), regPw = ref("")
     const regPw2 = ref(""), agreeUser = ref(false), agreePrivacy = ref(false), userRead = ref(false), privacyRead = ref(false), consentTopic = ref("REG_NOTICE"), policies = ref({})
@@ -114,6 +115,13 @@ const App = {
       } catch (x) { return { code: -1, message: "网络连接不稳定，请稍后重试" } } }
     async function uploadFile(file) { const fd = new FormData(); fd.append("file", file); const r = await fetch("/api/c/media/upload", { method: "POST", body: fd }); return r.json() }
 
+    async function loadSiteInfo() {
+      const r = await api("/api/c/site-info", "GET", null, false)
+      if (r.code === 0 && r.data) {
+        const d = r.data
+        siteInfo.value = { siteName: d.siteName || "活动中心", logoUrl: d.logoUrl || "", tagline: d.tagline || "", footerText: d.footerText || "" }
+        try { document.title = siteInfo.value.siteName + (siteInfo.value.tagline ? " · " + siteInfo.value.tagline : "") } catch (e) {}
+      } }
     async function loadPub() { const r = await api("/api/c/crypto/bootstrap", "GET", null, false); if (r.code === 0) pubKey.value = r.data.publicKeyHex }
     async function loadList() { const r = await api("/api/c/activities?size=50", "GET", null, false); if (r.code === 0) { list.value = r.data || []; for (const a of list.value) fetchCd(a) } }
     async function fetchCd(a) { const r = await api("/api/c/activities/" + a.code + "/countdown", "GET", null, false); if (r.code === 0) { a._cd = r.data; drift.value = r.data.serverNow - Date.now() } }
@@ -297,7 +305,7 @@ const App = {
       posterOpen.value = true; posterBusy.value = true; posterErr.value = ""; posterTip.value = ""; posterUrl.value = ""; posterCode.value = c.code
       try {
         const shareUrl = buildShareUrl(c.code)
-        const data = { code: c.code, title: c.title, summary: c.summary, cover: c.cover, category: c.category, startAt: c.start_at, endAt: c.end_at, regStartAt: c.reg_start_at, regEndAt: c.reg_end_at, isRecur: c.recurEnabled === 1, periodLabel: c.periodLabel || "", perCycleReg: c.per_cycle_reg === 1, shareUrl }
+        const data = { code: c.code, title: c.title, summary: c.summary, cover: c.cover, category: c.category, siteName: siteInfo.value.siteName, tagline: siteInfo.value.tagline, logoUrl: siteInfo.value.logoUrl, siteHost: (typeof location !== "undefined" ? location.host : ""), startAt: c.start_at, endAt: c.end_at, regStartAt: c.reg_start_at, regEndAt: c.reg_end_at, isRecur: c.recurEnabled === 1, periodLabel: c.periodLabel || "", perCycleReg: c.per_cycle_reg === 1, shareUrl }
         let url = ""
         try {
           const canvas = document.createElement("canvas")
@@ -665,7 +673,7 @@ const App = {
       } catch (x) { sseOn.value = false } }
     onMounted(async () => {
       document.addEventListener("click", onExtDocClick); document.addEventListener("keydown", onExtDocKey)
-      loadPub(); loadCats(); loadSites(); loadRegForm(); loadVerifyCfg(); loadProfile(); await loadList()
+      loadSiteInfo(); loadPub(); loadCats(); loadSites(); loadRegForm(); loadVerifyCfg(); loadProfile(); await loadList()
       if (!authDraftRestored) {
         const hm = location.hash.match(/^#(?:activity|act)=([A-Za-z0-9_-]+)/)
         if (hm) { await openDetail({ code: decodeURIComponent(hm[1]) }) }
@@ -679,7 +687,7 @@ const App = {
 
     return { view, list, filter, current, formFields, catNodes, selL1, selL2, selL3, l1Cats, l2Cats, l3Cats, activeCatKey,
       formLoading, formState, formError, formVals, editVals, regExtra, vVals, consent, consentOpen, readDone, readPct, consentBox,
-      submitting, success, msg, sseOn, qCode, qTail, qResult, editing, token, profile, sites, regExtraFields,
+      submitting, success, msg, sseOn, qCode, qTail, qResult, editing, token, profile, siteInfo, sites, regExtraFields,
       authTab, loginMode, regMode, loginIdf, loginPw, regPhone, regEmail, regPw, regRows, authErr, authBusy, nsSiteId, nsUid, nsGuide,
       elig, memberDocCount, unlockedDocs, docOpenId, docRCode, docTail4, docErr, voucher, vEdit, vCred, vStatus, vNote, vErr, vMsg, vUploading,
       vQueryCode, vQueryTail, myMatchedActs, filtered, cdOf, fmt, fieldControl, voucherFieldControl, openAuth, goAccount, logout,
@@ -695,7 +703,7 @@ const App = {
     else if (vm.view === "my" || vm.view === "myregs") main = renderCMyRegs(vm)
     else if (vm.view === "auth") main = renderCAuth(vm)
     else main = renderCAccount(vm)
-    return e("div", {}, renderCHeader(vm), main, vm.consentOpen ? renderCConsent(vm) : null, vm.posterOpen ? renderPosterModal(vm) : null, vm.extDocOpen ? renderExtDocModal(vm) : null)
+    return e("div", {}, renderCHeader(vm), main, renderCFooter(vm), vm.consentOpen ? renderCConsent(vm) : null, vm.posterOpen ? renderPosterModal(vm) : null, vm.extDocOpen ? renderExtDocModal(vm) : null)
   }
 }
 
@@ -704,9 +712,13 @@ function siteRowOpts(rows, rowIdx, sites, curVal) {
     const taken = rows.some((r, idx) => idx !== rowIdx && String(r.siteId) === String(s.id))
     return e("option", { value: String(s.id), disabled: taken, key: s.id }, s.name + (taken ? "（已选）" : "")) }))
 }
+function renderCFooter(vm) {
+  const si = vm.siteInfo || {}
+  const txt = si.footerText || ((si.siteName || "活动中心") + (si.tagline ? " · " + si.tagline : ""))
+  return e("footer", { class: "site-footer" }, e("div", { class: "wrap" }, txt)) }
 function renderCHeader(vm) {
   return e("header", { class: "topbar" }, e("div", { class: "wrap topbar-in" },
-    e("div", { class: "logo", style: "cursor:pointer", onClick: vm.goList }, e("div", { class: "logo-dot" }, "活"), e("span", { class: "logo-name" }, "活动日历"),
+    e("div", { class: "logo", style: "cursor:pointer", onClick: vm.goList }, vm.siteInfo && vm.siteInfo.logoUrl ? e("img", { class: "logo-img", src: vm.siteInfo.logoUrl, alt: "logo" }) : e("div", { class: "logo-dot" }, String((vm.siteInfo && vm.siteInfo.siteName) || "活").trim().slice(0, 1) || "活"), e("span", { class: "logo-name" }, (vm.siteInfo && vm.siteInfo.siteName) || "活动中心"),
       e("span", { class: "live" }, e("i", { class: "dot" + (vm.sseOn ? "" : " poll") }), e("span", { class: "live-txt" }, vm.sseOn ? "实时同步中" : "自动同步"))),
     e("nav", { class: "nav" },
       e("button", { class: vm.view === "list" ? "on" : "", onClick: vm.goList }, e("span", { class: "nav-full" }, "全部活动"), e("span", { class: "nav-mini" }, "活动")),
@@ -751,7 +763,7 @@ function renderCList(vm) {
     e("button", { class: "chip" + (vm.filter === "open" ? " on" : ""), onClick: () => vm.filter = "open" }, "进行中 / 未开始"),
     e("button", { class: "chip" + (vm.filter === "ended" ? " on" : ""), onClick: () => vm.filter = "ended" }, "已结束")))
   blocks.push(vm.filtered.length ? e("div", { class: "grid" }, cards) : e("div", { class: "empty" }, "该分类下暂无符合条件的活动"))
-  return e("main", { class: "wrap" }, e("section", { class: "hero" }, e("h1", {}, "发现值得参与的活动"), e("p", {}, "实时发布 · 分类清晰 · 国密加密报名")), blocks)
+  return e("main", { class: "wrap" }, e("section", { class: "hero" }, e("h1", {}, (vm.siteInfo && vm.siteInfo.tagline) || "发现值得参与的活动"), e("p", {}, "实时发布 · 分类清晰 · 国密加密报名")), blocks)
 }
 
 function renderMemberDocs(vm) {

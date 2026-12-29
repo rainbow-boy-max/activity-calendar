@@ -285,3 +285,11 @@ html,body{background-color:#F7F8FA;color:#1A1B1E}
 .ext-doc-inline-embed-wrap{margin:14px auto 0;width:100%;max-width:920px;text-align:left}
 .ext-doc-frame-inline{width:100%;height:56vh;min-height:340px;border:1px solid #E4E9F2;border-radius:12px;background:#fff}
 .ext-doc-empty{padding-bottom:16px}
+
+/* V31 16:9 活动头图展示 & 站点品牌 */
+.banner-img{width:100%;aspect-ratio:16/9;height:auto;max-height:none;object-fit:cover;display:block;border-radius:16px;margin-bottom:20px;box-shadow:0 6px 24px rgba(16,24,40,.08);background:#F1F3F7}
+.cover-photo{width:100%;aspect-ratio:16/9;height:auto;object-fit:cover;display:block;background:#F1F3F7}
+.cover{aspect-ratio:16/9;height:auto;min-height:160px}
+.logo-img{width:30px;height:30px;border-radius:8px;object-fit:cover;display:block;flex-shrink:0;box-shadow:0 1px 4px rgba(16,24,40,.12)}
+.site-footer{text-align:center;color:#8A90A0;font-size:12.5px;line-height:1.7;padding:28px 16px 40px}
+@media(max-width:600px){.logo-img{width:24px;height:24px;border-radius:7px}.cover{min-height:140px}}

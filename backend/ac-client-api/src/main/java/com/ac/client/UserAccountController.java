@@ -7,6 +7,7 @@ import com.ac.domain.AnswerValidator;
 import com.ac.security.Argon2idHasher;
 import com.ac.security.JwtService;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -27,8 +28,9 @@ public class UserAccountController {
   private final ObjectMapper mapper = new ObjectMapper();
   private final ClientAuthTtl cTtl;
   private final VerifyCodeService verifySvc;
-  public UserAccountController(JdbcTemplate db, CipherProvider cipher, JwtService jwt, PlatformTransactionManager tm, ClientAuthTtl cTtl, VerifyCodeService verifySvc) {
-    this.db = db; this.cipher = cipher; this.jwt = jwt; this.tx = new TransactionTemplate(tm); this.cTtl = cTtl; this.verifySvc = verifySvc; }
+  private final ClientLoginGuard loginGuard;
+  public UserAccountController(JdbcTemplate db, CipherProvider cipher, JwtService jwt, PlatformTransactionManager tm, ClientAuthTtl cTtl, VerifyCodeService verifySvc, ClientLoginGuard loginGuard) {
+    this.db = db; this.cipher = cipher; this.jwt = jwt; this.tx = new TransactionTemplate(tm); this.cTtl = cTtl; this.verifySvc = verifySvc; this.loginGuard = loginGuard; }
 
   static String passwordRuleError(String pw) {
     if (pw == null || pw.length() < 8) return "登录密码长度至少 8 位";
@@ -137,29 +139,37 @@ public class UserAccountController {
       return ApiResponse.fail(ErrorCode.DUPLICATE.code, "绑定冲突：同一站点只能绑定一个用户 ID，或该手机号/邮箱/站点 ID 已被使用"); } }
 
   @PostMapping("/login")
-  public ApiResponse<Object> login(@RequestBody Map<String,Object> body) {
+  public ApiResponse<Object> login(@RequestBody Map<String,Object> body, HttpServletRequest req) {
     if (!verifySvc.isLoginPwdEnabled()) return ApiResponse.fail(ErrorCode.FORBIDDEN.code, "密码登录方式已关闭，请使用验证码登录");
     String idf = body.get("identifier") == null ? "" : String.valueOf(body.get("identifier")).trim();
     String password = body.get("password") == null ? "" : String.valueOf(body.get("password"));
     if (idf.isEmpty() || password.isEmpty()) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "请输入手机号或邮箱及密码");
     if (!Boolean.TRUE.equals(body.get("agreeUser")) || !Boolean.TRUE.equals(body.get("agreePrivacy"))) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "请先阅读并勾选同意《用户服务协议》和《隐私政策》后再登录");
     String norm = idf.contains("@") ? idf.toLowerCase() : idf;
+    String ip = ClientLoginGuard.clientIp(req);
+    long locked = loginGuard.lockedSeconds("c_pwd", norm, ip);
+    if (locked > 0) return ApiResponse.fail(ErrorCode.RATE_LIMIT.code, "登录尝试过于频繁，请 " + Math.max(1, (locked + 59) / 60) + " 分钟后再试");
     String bidx = cipher.blindIndex(norm);
     List<Map<String,Object>> rs = db.queryForList("SELECT id, password_hash, status FROM c_user WHERE phone_bidx = ? OR email_bidx = ?", bidx, bidx);
-    if (rs.isEmpty()) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "账号不存在，请检查手机号/邮箱或先注册");
+    if (rs.isEmpty()) {
+      loginGuard.fail("c_pwd", norm, ip);
+      return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "手机号/邮箱或密码错误"); }
     Map<String,Object> u = rs.get(0);
     long uid = ((Number) u.get("id")).longValue();
-    if (!hasher.verify(password, String.valueOf(u.get("password_hash")))) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "密码错误，请重新输入");
+    if (!hasher.verify(password, String.valueOf(u.get("password_hash")))) {
+      loginGuard.fail("c_pwd", norm, ip);
+      return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "手机号/邮箱或密码错误"); }
     if (verifySvc.isLoginNeedCode()) {
       try { verifySvc.verifyAndConsume("LOGIN", norm, body.get("code") == null ? null : String.valueOf(body.get("code"))); }
-      catch (BizException be) { return ApiResponse.fail(be.code, be.getMessage()); } }
+      catch (BizException be) { loginGuard.fail("c_pwd", norm, ip); return ApiResponse.fail(be.code, be.getMessage()); } }
     if (((Number) u.get("status")).intValue() != 1) return ApiResponse.fail(ErrorCode.FORBIDDEN.code, "该账号已被停用，请联系管理员");
+    loginGuard.success("c_pwd", norm);
     markConsent(uid);
     return ApiResponse.ok(Map.of("token", newToken(uid), "profile", profile(uid))); }
 
   /** 验证码登录：邮箱 + 邮箱验证码 / 手机号 + 短信验证码 */
   @PostMapping("/login-code")
-  public ApiResponse<Object> loginByCode(@RequestBody Map<String,Object> body) {
+  public ApiResponse<Object> loginByCode(@RequestBody Map<String,Object> body, HttpServletRequest req) {
     if (!verifySvc.isLoginCodeEnabled()) return ApiResponse.fail(ErrorCode.FORBIDDEN.code, "验证码登录方式已关闭，请使用密码登录");
     String idf = body.get("identifier") == null ? (body.get("target") == null ? "" : String.valueOf(body.get("target")).trim()) : String.valueOf(body.get("identifier")).trim();
     String code = body.get("code") == null ? "" : String.valueOf(body.get("code")).trim();
@@ -170,13 +180,17 @@ public class UserAccountController {
     else if (!norm.matches("1\\d{10}")) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "手机号格式不正确");
     if (!Boolean.TRUE.equals(body.get("agreeUser")) || !Boolean.TRUE.equals(body.get("agreePrivacy")))
       return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "请先阅读并勾选同意《用户服务协议》和《隐私政策》后再登录");
+    String ip = ClientLoginGuard.clientIp(req);
+    long locked = loginGuard.lockedSeconds("c_code", norm, ip);
+    if (locked > 0) return ApiResponse.fail(ErrorCode.RATE_LIMIT.code, "验证码登录尝试过于频繁，请 " + Math.max(1, (locked + 59) / 60) + " 分钟后再试");
     String bidx = cipher.blindIndex(norm);
     List<Map<String,Object>> rs = db.queryForList("SELECT id, status FROM c_user WHERE phone_bidx = ? OR email_bidx = ?", bidx, bidx);
-    if (rs.isEmpty()) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "该账号不存在，请检查手机号/邮箱或先注册");
+    if (rs.isEmpty()) { loginGuard.fail("c_code", norm, ip); return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "验证码错误或已失效，请重新获取"); }
     try { verifySvc.verifyAndConsume("LOGIN", norm, code); }
-    catch (BizException be) { return ApiResponse.fail(be.code, be.getMessage()); }
+    catch (BizException be) { loginGuard.fail("c_code", norm, ip); return ApiResponse.fail(be.code, be.getMessage()); }
     Map<String,Object> u = rs.get(0);
     if (((Number) u.get("status")).intValue() != 1) return ApiResponse.fail(ErrorCode.FORBIDDEN.code, "该账号已被停用，请联系管理员");
+    loginGuard.success("c_code", norm);
     long uid = ((Number) u.get("id")).longValue();
     markConsent(uid);
     return ApiResponse.ok(Map.of("token", newToken(uid), "profile", profile(uid))); }
@@ -256,19 +270,23 @@ public class UserAccountController {
     return ApiResponse.ok(Map.of("changed", true, "message", "登录密码已修改，下次登录请使用新密码")); }
 
   @PostMapping("/reset-password")
-  public ApiResponse<Object> resetPassword(@RequestBody Map<String,Object> body) {
+  public ApiResponse<Object> resetPassword(@RequestBody Map<String,Object> body, HttpServletRequest req) {
     if (!verifySvc.isResetEnabled()) return ApiResponse.fail(ErrorCode.FORBIDDEN.code, "密码找回功能未开启");
     String idf = body.get("identifier") == null ? "" : String.valueOf(body.get("identifier")).trim();
     String norm = idf.contains("@") ? idf.toLowerCase() : idf;
     String pw = body.get("newPassword") == null ? "" : String.valueOf(body.get("newPassword"));
     if (norm.isEmpty()) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "请输入注册时使用的手机号或邮箱");
     if (pw.length() < 8) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "新密码长度至少 8 位");
+    String ip = ClientLoginGuard.clientIp(req);
+    long locked = loginGuard.lockedSeconds("c_reset", norm, ip);
+    if (locked > 0) return ApiResponse.fail(ErrorCode.RATE_LIMIT.code, "重置密码尝试过于频繁，请 " + Math.max(1, (locked + 59) / 60) + " 分钟后再试");
     String bidx = cipher.blindIndex(norm);
     List<Map<String,Object>> us = db.queryForList("SELECT id, status FROM c_user WHERE phone_bidx = ? OR email_bidx = ?", bidx, bidx);
-    if (us.isEmpty()) return ApiResponse.fail(ErrorCode.NOT_FOUND.code, "该手机号/邮箱尚未注册账号");
+    if (us.isEmpty()) { loginGuard.fail("c_reset", norm, ip); return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "验证码错误或已失效，请重新获取"); }
     try { verifySvc.verifyAndConsume("RESET_PWD", norm, body.get("code") == null ? null : String.valueOf(body.get("code"))); }
-    catch (BizException be) { return ApiResponse.fail(be.code, be.getMessage()); }
+    catch (BizException be) { loginGuard.fail("c_reset", norm, ip); return ApiResponse.fail(be.code, be.getMessage()); }
     if (((Number) us.get(0).get("status")).intValue() != 1) return ApiResponse.fail(ErrorCode.FORBIDDEN.code, "该账号已被停用，请联系管理员");
+    loginGuard.success("c_reset", norm);
     db.update("UPDATE c_user SET password_hash = ?, updated_at = now() WHERE id = ?", hasher.hash(pw), ((Number) us.get(0).get("id")).longValue());
     return ApiResponse.ok(Map.of("reset", true, "message", "密码已重置，请使用新密码登录")); }
 }
