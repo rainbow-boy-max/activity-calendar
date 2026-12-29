@@ -474,7 +474,34 @@ const App = {
     async function loadActivities() { const r = await api("/api/b/activities", "GET"); if (r.json.code === 0) activities.value = r.json.data }
     async function loadFormLibs() { const r = await api("/api/b/form-lib", "GET"); if (r.json.code === 0) formLibs.value = r.json.data || [] }
     async function loadCategories() { const r = await api("/api/b/categories?scope=ACTIVITY", "GET"); if (r.json.code === 0) categories.value = r.json.data || [] }
-    async function loadRegs() { const r = await api("/api/b/registrations" + (regActId.value ? "?activityId=" + regActId.value : ""), "GET"); if (r.json.code === 0) regs.value = r.json.data }
+    const regSel = ref([]), voucherSel = ref([]), mediaPreview = ref(null), bulkBusy = ref("")
+    function toggleRegSel(id) { const s = String(id); regSel.value = regSel.value.includes(s) ? regSel.value.filter((x) => x !== s) : regSel.value.concat([s]) }
+    function toggleAllRegs() { const ids = filteredRegs.value.map((r) => String(r.id)); regSel.value = ids.length && ids.every((id) => regSel.value.includes(id)) ? [] : ids }
+    async function bulkReviewRegs(approve) {
+      if (bulkBusy.value) return
+      const ids = regSel.value.slice(); if (!ids.length) { toast("请先勾选需要审核的报名记录"); return }
+      let reason = ""
+      if (!approve) { reason = prompt("请输入批量驳回原因（将展示给报名用户）：") || ""; if (!reason.trim()) return }
+      bulkBusy.value = "reg"
+      const r = await api("/api/b/registrations/review-batch", "POST", { ids, approve, reason: reason.trim() })
+      bulkBusy.value = ""
+      if (r.json.code === 0) { toast("已批量" + (approve ? "通过" : "驳回") + " " + r.json.data.updated + " 条（已选 " + ids.length + " 条）"); regSel.value = []; await loadRegs() }
+      else toast(r.json.message || "批量审核失败") }
+    function toggleVoucherSel(id) { const s = String(id); voucherSel.value = voucherSel.value.includes(s) ? voucherSel.value.filter((x) => x !== s) : voucherSel.value.concat([s]) }
+    function toggleAllVouchers() { const ids = filteredVouchers.value.map((v) => String(v.id)); voucherSel.value = ids.length && ids.every((id) => voucherSel.value.includes(id)) ? [] : ids }
+    async function bulkReviewVouchers(approve) {
+      if (bulkBusy.value) return
+      const ids = voucherSel.value.slice(); if (!ids.length) { toast("请先勾选需要审核的凭证"); return }
+      let reason = ""
+      if (!approve) { reason = prompt("请输入批量驳回原因（将展示给用户）：") || ""; if (!reason.trim()) return }
+      bulkBusy.value = "voucher"
+      const r = await api("/api/b/vouchers/review-batch", "POST", { ids, approve, reason: reason.trim() })
+      bulkBusy.value = ""
+      if (r.json.code === 0) { toast("已批量" + (approve ? "通过" : "驳回") + " " + r.json.data.updated + " 条（已选 " + ids.length + " 条）"); voucherSel.value = []; await loadVouchers() }
+      else toast(r.json.message || "批量审核失败") }
+    function openMediaPreview(url, type, label) { mediaPreview.value = { url: url, type: type || "file", label: label || "材料预览" } }
+    function closeMediaPreview() { mediaPreview.value = null }
+    async function loadRegs() { const r = await api("/api/b/registrations" + (regActId.value ? "?activityId=" + regActId.value : ""), "GET"); if (r.json.code === 0) { regs.value = r.json.data; regSel.value = [] } }
     async function loadExports() { const r = await api("/api/b/registrations/export", "GET"); if (r.json.code === 0) exportsList.value = r.json.data }
     const auditQuery = ref(""), auditMsg = ref("")
     async function loadAudit() {
@@ -489,7 +516,7 @@ const App = {
     function loadSites() { return api("/api/b/sites", "GET").then((r) => { if (r.json.code === 0) sites.value = r.json.data || [] }) }
     function loadCusers() { return api("/api/b/cusers", "GET").then((r) => { if (r.json.code === 0) cusers.value = r.json.data || [] }) }
     function loadDocLibs() { return api("/api/b/doc-lib", "GET").then((r) => { if (r.json.code === 0) docLibs.value = r.json.data || [] }) }
-    async function loadVouchers() { const r = await api("/api/b/vouchers", "GET"); if (r.json.code === 0) vouchers.value = r.json.data || [] }
+    async function loadVouchers() { const r = await api("/api/b/vouchers", "GET"); if (r.json.code === 0) { vouchers.value = r.json.data || []; voucherSel.value = [] } }
     function switchMenu(m) {
       menu.value = m; drawerOpen.value = false
       if (m !== "formDesign") editingFormId.value = ""
@@ -786,7 +813,7 @@ const App = {
       doLogin, doMfa, doChangePw, doActivateMfa, doLogout, startEnrollFlow, switchMenu, activities, filteredActs, actFilter, actCatFilter, categories, catNew, addCategory, actSearch, actMsg, savingAct, editingAct,
       newActivity, editActivity, saveActivity, goFormDesign, transitionAct, regs, filteredRegs, regFilter, regActId, loadRegs, reviewReg, openReveal, modalData, revealForm, revealResult, submitReveal,
       formLibs, editingFormId, drawerOpen, bindAct, bindFormId, openBindForm, saveBindForm, bindCurrentEditorForm, createFormLib, editFormLib, copyFormLib, delFormLib, loadFormLibs, catModalOpen, catParentId, catOptionsIndented, catSorted, catDescIds, quickAddChild, renameCategoryNode, moveCategoryToRoot, delCategoryNode, sites, siteEditing, startSiteNew, startSiteEdit, saveSiteForm, delSite, cusers, loadCusers, loadSites, toggleCuser, userTab, docLibs, docDraft, newDoc, editDoc, saveDoc, delDoc, vouchers, filteredVouchers, vFilterStatus, vFilterAct, loadVouchers, reviewVoucher, toggleSiteId, toggleDocSel, editVoucherForm, editingFormBack,
-      exportsList, expForm, applyExport, approveExport, downloadExport, ossCfg, ossTesting, ossTestResult, ossTestOk, saveOss, testOss, uploadCoverBusy, auditLogs, stats, loadActivities, loadCategories, loadExports, loadAudit, authCfg, authCfgForm, authCfgSaving, loadAuthCfg, saveAuthCfg, msgTab, msgCfg, msgTestEmail, msgTestPhone, msgTestTplCode, msgTestResult, msgTestOk, msgSaving, msgTpls, msgTplScene, loadMsgCfg, saveMsgCfg, testSmtp, testSms, loadMsgTpls, tplOf, saveMsgTpl, docCats, catScope, catOptionsModal, catRowsModal, docCatOptions, docCatDescIds, docCatFilter, docSearch, docEditFilterCat, filteredDocLibs, actDocOptionsForFilter, docQuickTitle, docQuickCat, inlineDoc, openInlineDoc, saveInlineDoc, docBindModal, docBindActIds, openDocBindActivities, saveDocBindActivities, copyDoc, quickCreateAndBindDoc, loadDocCats, deleteAct, auditQuery, auditMsg, createEditorVoucherForm, policyList, policyDraft, policySaving, loadPolicies, editPolicy, savePolicy }
+      exportsList, expForm, applyExport, approveExport, downloadExport, ossCfg, ossTesting, ossTestResult, ossTestOk, saveOss, testOss, uploadCoverBusy, auditLogs, stats, loadActivities, loadCategories, loadExports, loadAudit, authCfg, authCfgForm, authCfgSaving, loadAuthCfg, saveAuthCfg, msgTab, msgCfg, msgTestEmail, msgTestPhone, msgTestTplCode, msgTestResult, msgTestOk, msgSaving, msgTpls, msgTplScene, loadMsgCfg, saveMsgCfg, testSmtp, testSms, loadMsgTpls, tplOf, saveMsgTpl, docCats, catScope, catOptionsModal, catRowsModal, docCatOptions, docCatDescIds, docCatFilter, docSearch, docEditFilterCat, filteredDocLibs, actDocOptionsForFilter, docQuickTitle, docQuickCat, inlineDoc, openInlineDoc, saveInlineDoc, docBindModal, docBindActIds, openDocBindActivities, saveDocBindActivities, copyDoc, quickCreateAndBindDoc, loadDocCats, deleteAct, auditQuery, auditMsg, createEditorVoucherForm, policyList, policyDraft, policySaving, loadPolicies, editPolicy, savePolicy, regSel, voucherSel, mediaPreview, bulkBusy, toggleRegSel, toggleAllRegs, bulkReviewRegs, toggleVoucherSel, toggleAllVouchers, bulkReviewVouchers, openMediaPreview, closeMediaPreview }
   },
   render() { if (this.bootChecking) return e("div", { class: "auth-bg" }, e("div", { class: "auth-card", style: "text-align:center;padding:44px" }, "正在恢复登录状态…")); return this.authed ? renderShell(this) : renderAuth(this) }
 }
@@ -885,7 +912,8 @@ function renderShell(vm) {
     vm.bindAct ? renderBindModal(vm) : null,
     vm.catModalOpen ? renderCategoryModal(vm) : null,
     vm.inlineDoc ? renderInlineDocModal(vm) : null,
-    vm.docBindModal ? renderDocBindModal(vm) : null)
+    vm.docBindModal ? renderDocBindModal(vm) : null,
+    vm.mediaPreview ? renderMediaPreviewModal(vm) : null)
 }
 
 function actEndMs(a) { return a.end_at ? new Date(a.end_at).getTime() : 0 }
@@ -1307,11 +1335,19 @@ function renderActivityEdit(vm) {
 
 function renderRegistrations(vm) {
   const caps = [["ALL","全部"],["PENDING","待审核"],["APPROVED","已通过"],["REJECTED","已驳回"],["CANCELLED","已取消"]]
-  const rows = vm.filteredRegs.map((r) => {
+  const list = vm.filteredRegs || []
+  const sel = vm.regSel || []
+  const visibleIds = list.map((r) => String(r.id))
+  const allSelected = visibleIds.length > 0 && visibleIds.every((id) => sel.includes(id))
+  const pendingSelected = visibleIds.filter((id) => sel.includes(id) && (list.find((r) => String(r.id) === id) || {}).status === "PENDING")
+  const rows = list.map((r) => {
     const stText = (typeof REG_STATUS !== "undefined" && REG_STATUS[r.status]) || r.status
-    return e("div", { class: "fl-card reg-card", key: String(r.id) }, [
+    return e("div", { class: "fl-card reg-card" + (sel.includes(String(r.id)) ? " selected" : ""), key: String(r.id) }, [
       e("div", { style: "display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px" }, [
-        e("b", { style: "font-size:15px" }, r.name || "—"),
+        e("label", { style: "display:flex;align-items:center;gap:8px;cursor:pointer;font-size:15px" }, [
+          e("input", { type: "checkbox", class: "reg-cb", checked: sel.includes(String(r.id)), onChange: () => vm.toggleRegSel(r.id) }),
+          e("b", {}, r.name || "—"),
+        ]),
         e("span", { class: "pill " + r.status }, stText),
       ]),
       e("div", { style: "font-size:14px;font-family:monospace;color:#1F2937;margin-bottom:4px" }, r.phone || "—"),
@@ -1325,11 +1361,21 @@ function renderRegistrations(vm) {
   return e("div", {}, [
     e("div", { class: "panel" }, [
       e("div", { style: "display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px" }, [
-        e("div", { class: "capsules" }, caps.map(([k, l]) => e("button", { class: "capsule" + (vm.regFilter === k ? " on" : ""), key: "rc_" + k, onClick: () => vm.regFilter = k }, l))),
+        e("div", { class: "capsules" }, caps.map(([k, l]) => e("button", { class: "capsule" + (vm.regFilter === k ? " on" : ""), key: "rc_" + k, onClick: () => { vm.regFilter = k; vm.regSel = [] } }, l))),
         e("select", { class: "inp", style: "width:210px;max-width:100%;padding:7px 10px", value: vm.regActId, onChange: (ev) => { vm.regActId = ev.target.value; vm.loadRegs() } },
           [e("option", { value: "" }, "全部活动")].concat(vm.activities.map((x) => e("option", { value: String(x.id), key: String(x.id) }, x.title)))),
       ]),
-      e("div", { style: "font-size:12px;color:#6B7280" }, "当前筛选共 " + rows.length + " 条报名记录（姓名与手机号默认掩码；点击「查看明文」需验证登录口令并记入审计）"),
+      e("div", { style: "display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap" }, [
+        e("div", { style: "font-size:12px;color:#6B7280" }, "当前筛选共 " + list.length + " 条报名记录（姓名与手机号默认掩码；点击「查看明文」需验证登录口令并记入审计）"),
+        e("div", { class: "bulk-bar" }, [
+          e("label", { class: "bulk-all-label" }, [e("input", { type: "checkbox", class: "bulk-all-reg-cb", checked: allSelected, disabled: !list.length, onChange: vm.toggleAllRegs }), " 全选当前 " + list.length + " 条"]),
+          e("span", { class: "bulk-count" }, "已选 " + sel.length + " 条" + (sel.length !== pendingSelected.length ? "（其中待审核 " + pendingSelected.length + " 条）" : "")),
+          e("button", { class: "btn sm okb bulk-reg-approve-btn", disabled: !sel.length || !!vm.bulkBusy, onClick: () => vm.bulkReviewRegs(true) }, vm.bulkBusy === "reg" ? "处理中…" : "批量通过"),
+          e("button", { class: "btn sm danger bulk-reg-reject-btn", disabled: !sel.length || !!vm.bulkBusy, onClick: () => vm.bulkReviewRegs(false) }, "批量驳回"),
+          sel.length ? e("button", { class: "btn sm line bulk-reg-clear-btn", onClick: () => vm.regSel = [] }, "清空选择") : null,
+        ]),
+      ]),
+      e("div", { style: "font-size:11.5px;color:#8A90A0;margin-top:6px" }, "提示：批量通过/驳回只作用于所选记录中状态为「待审核」的报名；非待审核记录会被自动跳过。驳回原因将展示给用户。"),
     ]),
     rows.length ? e("div", { class: "fl-grid" }, rows) : e("div", { class: "panel empty" }, "暂无报名记录"),
   ]) }
@@ -1620,36 +1666,85 @@ function renderDocBindModal(vm) {
 function renderVouchersAdminView(vm) {
   const stCaps = [["ALL", "全部"], ["PENDING", "待审核"], ["APPROVED", "已通过"], ["REJECTED", "已驳回"]]
   const stLabel = { PENDING: "待审核", APPROVED: "已通过", REJECTED: "已驳回", NONE: "未提交" }
-  const rows = (vm.filteredVouchers || []).map((v) => e("div", { class: "fl-card voucher-admin-card", key: String(v.id) }, [
-    e("div", { style: "display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap" }, [
-      e("b", { style: "font-size:14px" }, v.activity_title || ("活动 " + v.activity_id)),
-      e("span", { class: "pill " + v.status }, stLabel[v.status] || v.status),
-    ]),
-    e("div", { style: "font-size:12px;color:#8A90A0;margin:4px 0 8px" }, "更新时间：" + fmtLocal(v.updated_at || v.created_at) + " · 报名 #" + String(v.registration_id)),
-    e("div", { style: "background:#F8FAFC;border-radius:8px;padding:8px 10px;margin-bottom:10px;font-size:13px" },
-      Object.keys(v.data || {}).length ? Object.keys(v.data).map((k) => {
-        const raw = String(v.data[k] == null ? "" : v.data[k])
-        const label = (v.fieldLabels && v.fieldLabels[k]) || k
-        const parts = raw.split(",").map((x) => x.trim()).filter(Boolean)
-        if (parts.length && parts.every((x) => x.startsWith("/api/c/media/item/"))) return e("div", { class: "kv v-field-row", key: k, style: "flex-wrap:wrap;gap:6px" }, [e("span", {}, label + "（" + parts.length + " 个文件）：")].concat(parts.map((u, idx) => e("a", { key: k + "_" + idx, href: u, target: "_blank", style: "color:#2F5BEA;margin-right:10px;white-space:nowrap" }, "文件" + (idx + 1) + " ↗"))))
-        return e("div", { class: "kv v-field-row", key: k }, label + "：" + (raw || "—")) }) : e("span", { style: "color:#8A90A0" }, "无文本内容")),
-    v.review_note ? e("div", { style: "font-size:12px;color:#B45309;margin-bottom:8px" }, "审核备注：" + v.review_note) : null,
-    v.status !== "APPROVED" ? e("div", { class: "ops" }, [
-      e("button", { class: "btn sm okb voucher-pass-btn", onClick: () => vm.reviewVoucher(v, true) }, "审核通过"),
-      e("button", { class: "btn sm danger", onClick: () => vm.reviewVoucher(v, false) }, "驳回"),
-    ]) : e("div", { class: "ok-mini", style: "color:#16A34A;font-size:12.5px" }, "✓ 已通过审核"),
-  ]))
+  const list = vm.filteredVouchers || []
+  const sel = vm.voucherSel || []
+  const visibleIds = list.map((v) => String(v.id))
+  const allSelected = visibleIds.length > 0 && visibleIds.every((id) => sel.includes(id))
+  const selRows = list.filter((v) => sel.includes(String(v.id)))
+  const rows = list.map((v) => {
+    const mediaNode = (k, label, parts) => {
+      const ft = (v.fieldTypes && v.fieldTypes[k]) || "file"
+      return e("div", { class: "kv v-field-row", key: k, style: "flex-wrap:wrap;gap:8px;align-items:center;width:100%" }, [
+        e("span", {}, label + "（" + parts.length + " 个文件）："),
+        ...parts.map((u, idx) => {
+          if (ft === "image") return e("img", { key: k + "_" + idx, src: u, class: "v-thumb", title: "点击快速预览图片", onClick: () => vm.openMediaPreview(u, "image", label + " " + (idx + 1)) })
+          if (ft === "video") return e("button", { key: k + "_" + idx, type: "button", class: "v-thumb v-thumb-video", title: "点击快速预览视频", onClick: () => vm.openMediaPreview(u, "video", label + " " + (idx + 1)) }, "▶ 播放视频" + (parts.length > 1 ? " " + (idx + 1) : ""))
+          return e("button", { key: k + "_" + idx, type: "button", class: "v-media-link", onClick: () => vm.openMediaPreview(u, "file", label + " " + (idx + 1)) }, "📎 预览附件" + (idx + 1))
+        }),
+      ])
+    }
+    return e("div", { class: "fl-card voucher-admin-card" + (sel.includes(String(v.id)) ? " selected" : ""), key: String(v.id) }, [
+      e("div", { style: "display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap" }, [
+        e("label", { style: "display:flex;align-items:center;gap:8px;cursor:pointer" }, [
+          e("input", { type: "checkbox", class: "voucher-cb", checked: sel.includes(String(v.id)), onChange: () => vm.toggleVoucherSel(v.id) }),
+          e("b", { style: "font-size:14px" }, v.activity_title || ("活动 " + v.activity_id)),
+        ]),
+        e("span", { class: "pill " + v.status }, stLabel[v.status] || v.status),
+      ]),
+      e("div", { style: "font-size:12px;color:#8A90A0;margin:4px 0 8px" }, "更新时间：" + fmtLocal(v.updated_at || v.created_at) + " · 报名 #" + String(v.registration_id)),
+      e("div", { style: "background:#F8FAFC;border-radius:8px;padding:8px 10px;margin-bottom:10px;font-size:13px" },
+        Object.keys(v.data || {}).length ? Object.keys(v.data).map((k) => {
+          const raw = String(v.data[k] == null ? "" : v.data[k])
+          const label = (v.fieldLabels && v.fieldLabels[k]) || k
+          const parts = raw.split(",").map((x) => x.trim()).filter(Boolean)
+          if (parts.length && parts.every((x) => x.startsWith("/api/c/media/item/"))) return mediaNode(k, label, parts)
+          return e("div", { class: "kv v-field-row", key: k }, label + "：" + (raw || "—")) }) : e("span", { style: "color:#8A90A0" }, "无文本内容")),
+      v.review_note ? e("div", { style: "font-size:12px;color:#B45309;margin-bottom:8px" }, "审核备注：" + v.review_note) : null,
+      v.status !== "APPROVED" ? e("div", { class: "ops" }, [
+        e("button", { class: "btn sm okb voucher-pass-btn", onClick: () => vm.reviewVoucher(v, true) }, "审核通过"),
+        e("button", { class: "btn sm danger", onClick: () => vm.reviewVoucher(v, false) }, "驳回"),
+      ]) : e("div", { class: "ok-mini", style: "color:#16A34A;font-size:12.5px" }, "✓ 已通过审核"),
+    ]) })
   return e("div", { class: "panel" }, [
     e("div", { class: "panel-h" }, [
-      e("div", { class: "capsules" }, stCaps.map(([k, l]) => e("button", { class: "capsule" + (vm.vFilterStatus === k ? " on" : ""), key: "vs_" + k, onClick: () => vm.vFilterStatus = k }, l))),
+      e("div", { class: "capsules" }, stCaps.map(([k, l]) => e("button", { class: "capsule" + (vm.vFilterStatus === k ? " on" : ""), key: "vs_" + k, onClick: () => { vm.vFilterStatus = k; vm.voucherSel = [] } }, l))),
       e("div", { class: "ops" }, [
-        e("select", { class: "inp", style: "width:210px;max-width:100%;padding:7px 10px", value: vm.vFilterAct || "", onChange: (ev) => vm.vFilterAct = ev.target.value },
+        e("select", { class: "inp", style: "width:210px;max-width:100%;padding:7px 10px", value: vm.vFilterAct || "", onChange: (ev) => { vm.vFilterAct = ev.target.value; vm.voucherSel = [] } },
           [e("option", { value: "" }, "全部活动")].concat((vm.activities || []).map((a) => e("option", { value: String(a.id), key: String(a.id) }, a.title)))),
         e("button", { class: "btn sm line", onClick: vm.loadVouchers }, "刷新"),
       ]),
     ]),
+    e("div", { style: "display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px" }, [
+      e("div", { style: "font-size:12px;color:#6B7280" }, "当前筛选 " + list.length + " 条凭证（图片/视频点击缩略图可直接在页内预览，无需跳转新标签页）"),
+      e("div", { class: "bulk-bar" }, [
+        e("label", { class: "bulk-all-label" }, [e("input", { type: "checkbox", class: "bulk-all-voucher-cb", checked: allSelected, disabled: !list.length, onChange: vm.toggleAllVouchers }), " 全选当前 " + list.length + " 条"]),
+        e("span", { class: "bulk-count" }, "已选 " + sel.length + " 条"),
+        e("button", { class: "btn sm okb bulk-voucher-approve-btn", disabled: !sel.length || !!vm.bulkBusy, onClick: () => vm.bulkReviewVouchers(true) }, vm.bulkBusy === "voucher" ? "处理中…" : "批量通过"),
+        e("button", { class: "btn sm danger bulk-voucher-reject-btn", disabled: !sel.length || !!vm.bulkBusy, onClick: () => vm.bulkReviewVouchers(false) }, "批量驳回"),
+        sel.length ? e("button", { class: "btn sm line bulk-voucher-clear-btn", onClick: () => vm.voucherSel = [] }, "清空选择") : null,
+      ]),
+    ]),
     rows.length ? e("div", { class: "fl-grid" }, rows) : e("div", { class: "empty" }, "当前筛选条件下暂无凭证提交"),
   ]) }
+
+function renderMediaPreviewModal(vm) {
+  const p = vm.mediaPreview; if (!p) return null
+  return e("div", { class: "modal-mask media-preview-mask", onClick: (ev) => { if (ev.target === ev.currentTarget) vm.closeMediaPreview() } },
+    e("div", { class: "media-preview-modal", role: "dialog" }, [
+      e("div", { class: "media-preview-head" }, [
+        e("b", {}, p.label || "材料预览"),
+        e("div", { class: "ops" }, [
+          e("a", { class: "btn sm line", href: p.url, target: "_blank", rel: "noopener" }, "新窗口打开 ↗"),
+          e("button", { class: "btn sm line media-preview-close", onClick: vm.closeMediaPreview }, "✕ 关闭"),
+        ]),
+      ]),
+      p.type === "video" ? e("video", { class: "media-preview-body", src: p.url, controls: true, playsinline: true }) : null,
+      p.type === "image" ? e("img", { class: "media-preview-body", src: p.url, alt: p.label || "图片预览" }) : null,
+      p.type !== "image" && p.type !== "video" ? e("div", { class: "media-preview-file" }, [
+        e("p", { style: "color:#4B5563;font-size:13.5px;line-height:1.7;margin:0 0 12px" }, "该类型附件暂不支持页内直接预览，可点击下方按钮在新窗口查看或下载。"),
+        e("a", { class: "btn", href: p.url, target: "_blank", rel: "noopener" }, "打开附件 ↗"),
+      ]) : null,
+    ])) }
 
 function renderAuthConfig(vm) {
   const c = vm.authCfg || {}

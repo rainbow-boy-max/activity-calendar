@@ -36,6 +36,28 @@ public class RegistrationAdminController {
     AdminPrincipal p = (AdminPrincipal) req.getAttribute("principal");
     audit.write(Long.parseLong(p.userId()), p.role(), "reg:list", "reg", "list", 0, req.getRemoteAddr(), null, null);
     return ApiResponse.ok(out); }
+  @PostMapping("/review-batch")
+  @Requires("reg:review")
+  public ApiResponse<Object> reviewBatch(@RequestBody Map<String,Object> body, HttpServletRequest req) {
+    boolean approve = Boolean.parseBoolean(String.valueOf(body.get("approve")));
+    String reason = body.get("reason") == null ? "" : String.valueOf(body.get("reason")).trim();
+    if (!approve && reason.isEmpty()) reason = "报名信息不符合要求，请修改后重新提交";
+    List<Long> ids = new ArrayList<>();
+    Object raw = body.get("ids");
+    if (raw instanceof List<?> l) for (Object x : l) { try { ids.add(Long.parseLong(String.valueOf(x))); } catch (Exception ignored) {} }
+    if (ids.isEmpty()) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "请先勾选要审核的报名记录");
+    if (ids.size() > 200) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "一次最多批量审核 200 条");
+    AdminPrincipal p = (AdminPrincipal) req.getAttribute("principal");
+    long uid = Long.parseLong(p.userId());
+    int updated = 0;
+    for (Long id : ids) {
+      int n = db.update("UPDATE reg_registration SET status = ?, reject_reason = ?, updated_at = now() WHERE id = ? AND status = 'PENDING'",
+          approve ? "APPROVED" : "REJECTED", approve ? null : reason, id);
+      if (n > 0) { updated += n; audit.write(uid, p.role(), "reg:review", "reg", String.valueOf(id), 0, req.getRemoteAddr(), null, null); }
+    }
+    return ApiResponse.ok(Map.of("updated", updated, "selected", ids.size(), "status", approve ? "APPROVED" : "REJECTED"));
+  }
+
   @PostMapping("/{id}/review")
   @Requires("reg:review")
   public ApiResponse<Object> review(@PathVariable long id, @RequestBody Map<String,Object> body, HttpServletRequest req) {

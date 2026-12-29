@@ -45,6 +45,33 @@ public class VoucherAdminController {
       out.add(m); }
     return ApiResponse.ok(out); }
 
+  @PostMapping("/review-batch")
+  @Requires("activity:update")
+  public ApiResponse<Object> reviewBatch(@RequestBody Map<String,Object> body, HttpServletRequest req) {
+    boolean approve = Boolean.TRUE.equals(body.get("approve"));
+    String reason = body.get("reason") == null ? "" : String.valueOf(body.get("reason")).trim();
+    if (!approve && reason.isEmpty()) reason = "凭证材料不符合要求，请修改后重新提交";
+    List<Long> ids = new ArrayList<>();
+    Object raw = body.get("ids");
+    if (raw instanceof List<?> l) for (Object x : l) { try { ids.add(Long.parseLong(String.valueOf(x))); } catch (Exception ignored) {} }
+    if (ids.isEmpty()) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "请先勾选要审核的凭证记录");
+    if (ids.size() > 200) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "一次最多批量审核 200 条");
+    AdminPrincipal p = (AdminPrincipal) req.getAttribute("principal");
+    long uid = Long.parseLong(p.userId());
+    String target = approve ? "APPROVED" : "REJECTED";
+    int updated = 0;
+    for (Long id : ids) {
+      List<Map<String,Object>> cur = db.queryForList("SELECT id, status FROM voucher_submission WHERE id = ?", id);
+      if (cur.isEmpty()) continue;
+      if (target.equals(String.valueOf(cur.get(0).get("status")))) continue;
+      db.update("UPDATE voucher_submission SET status = ?, review_note = ?, reviewed_by = ?, reviewed_at = now(), updated_at = now() WHERE id = ?",
+          target, approve ? "" : reason, uid, id);
+      updated += 1;
+      audit.write(uid, p.role(), "voucher:review", "voucher", String.valueOf(id), 0, req.getRemoteAddr(), null, null);
+    }
+    return ApiResponse.ok(Map.of("updated", updated, "selected", ids.size(), "status", target));
+  }
+
   @PostMapping("/{id}/review")
   @Requires("activity:update")
   public ApiResponse<Object> review(@PathVariable long id, @RequestBody Map<String,Object> body, HttpServletRequest req) {
