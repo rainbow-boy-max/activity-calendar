@@ -224,6 +224,8 @@ const App = {
       if (!extDocRead.value || extDocErr.value) loadExtDocRead() }
     function closeExtDoc() { extDocOpen.value = false; extDocBusy.value = false; extDocErr.value = "" }
     function onExtDocClick(ev) {
+      // 阅读器弹窗内的「新窗口打开」等链接必须走浏览器默认行为，不能再被文档级拦截器吞掉
+      if (ev.target && ev.target.closest && ev.target.closest(".ext-doc-modal")) return
       const a = ev.target && ev.target.closest ? ev.target.closest("a") : null
       if (!a) return
       const href = a.getAttribute("href") || ""
