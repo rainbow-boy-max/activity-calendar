@@ -1,4 +1,4 @@
-import { createApp, ref, reactive, computed, onMounted, onUnmounted, nextTick, h } from "vue"
+import { createApp, ref, reactive, computed, onMounted, onUnmounted, nextTick, watch, h } from "vue"
 import { sm2 } from "sm-crypto"
 import DOMPurify from "dompurify"
 import { buildShareUrl, renderPoster } from "./poster.js"
@@ -63,6 +63,44 @@ const App = {
     const bindPhoneVal = ref(""), bindPhonePw = ref(""), bindEmailVal = ref(""), bindEmailPw = ref(""), bindBusy = ref(false), bindMsg = ref(""), bindErr = ref("")
     const cdEndAt = ref(0), cdKey = ref(""), mockHint = ref(""), authOk = ref("")
     const myRegs = ref([]), myLoading = ref(false), myMsg = ref(""), editMineId = ref(""), editMineVals = reactive({}), backView = ref("")
+    // 注册草稿：移动端切到邮箱/短信 App 查验证码再回来时，浏览器可能重载页面；把已填的非密码信息与验证码倒计时存本地草稿，回来自动恢复，避免反复重填
+    const REG_DRAFT_KEY = "acRegDraft", REG_DRAFT_TTL = 2 * 60 * 60 * 1000
+    let authDraftRestored = false
+    function clearRegDraft() { try { localStorage.removeItem(REG_DRAFT_KEY) } catch (e) {} }
+    function saveRegDraft() {
+      try {
+        if (token.value || view.value !== "auth" || authTab.value !== "register") { localStorage.removeItem(REG_DRAFT_KEY); return }
+        localStorage.setItem(REG_DRAFT_KEY, JSON.stringify({
+          savedAt: Date.now(), regMode: regMode.value, regPhone: regPhone.value, regEmail: regEmail.value,
+          regRows: regRows.value.map((r) => ({ siteId: r.siteId, externalUid: r.externalUid })),
+          regExtra: Object.assign({}, regExtra), agreeUser: agreeUser.value, agreePrivacy: agreePrivacy.value,
+          cdKey: cdKey.value, cdEndAt: cdEndAt.value, mockHint: mockHint.value,
+          backAfterAuth: backAfterAuth.value, backView: backView.value, authOk: authOk.value,
+        }))
+      } catch (e) {} }
+    function restoreRegDraft() {
+      if (token.value) { clearRegDraft(); return }
+      let d = null
+      try { d = JSON.parse(localStorage.getItem(REG_DRAFT_KEY) || "null") } catch (e) { d = null }
+      if (!d || !d.savedAt || Date.now() - Number(d.savedAt) > REG_DRAFT_TTL) { clearRegDraft(); return }
+      authDraftRestored = true
+      view.value = "auth"; authTab.value = "register"
+      regMode.value = d.regMode === "email" ? "email" : "phone"
+      regPhone.value = typeof d.regPhone === "string" ? d.regPhone : ""
+      regEmail.value = typeof d.regEmail === "string" ? d.regEmail : ""
+      if (Array.isArray(d.regRows) && d.regRows.length) regRows.value = d.regRows.map((r) => ({ siteId: r && r.siteId != null ? String(r.siteId) : "", externalUid: r && r.externalUid != null ? String(r.externalUid) : "", showGuide: false }))
+      if (d.regExtra && typeof d.regExtra === "object") { for (const k in regExtra) delete regExtra[k]; Object.assign(regExtra, d.regExtra) }
+      agreeUser.value = !!d.agreeUser; agreePrivacy.value = !!d.agreePrivacy
+      if (d.cdKey && Number(d.cdEndAt) > Date.now()) { cdKey.value = String(d.cdKey); cdEndAt.value = Number(d.cdEndAt) } else { cdKey.value = ""; cdEndAt.value = 0 }
+      mockHint.value = typeof d.mockHint === "string" ? d.mockHint : ""
+      backAfterAuth.value = typeof d.backAfterAuth === "string" ? d.backAfterAuth : ""
+      backView.value = typeof d.backView === "string" ? d.backView : ""
+      authOk.value = typeof d.authOk === "string" ? d.authOk : ""
+      const hasInfo = !!(d.regPhone || d.regEmail || (Array.isArray(d.regRows) && d.regRows.some((r) => r && (r.siteId || r.externalUid))))
+      if (hasInfo) authOk.value = (authOk.value ? authOk.value + "；" : "") + "已恢复您刚才填写的注册信息（出于安全考虑，密码与验证码需重新输入），请继续完成注册"
+    }
+    restoreRegDraft()
+    watch([view, authTab, regMode, regPhone, regEmail, regRows, agreeUser, agreePrivacy, cdKey, cdEndAt, mockHint, backAfterAuth, backView, authOk, () => JSON.stringify(regExtra)], () => { saveRegDraft() }, { deep: true })
     let timer = null, es = null, poll = null
 
     async function api(path, method = "GET", body = null, auth = true) {
@@ -110,7 +148,7 @@ const App = {
       }
     }
 
-    function setToken(t, p) { token.value = t; profile.value = p || null; if (p) { nicknameDraft.value = p.nickname || ""; applyProfilePrefill() } if (t) localStorage.setItem("acUserToken", t); else localStorage.removeItem("acUserToken") }
+    function setToken(t, p) { token.value = t; profile.value = p || null; if (p) { nicknameDraft.value = p.nickname || ""; applyProfilePrefill() } if (t) { localStorage.setItem("acUserToken", t); clearRegDraft(); authDraftRestored = false } else localStorage.removeItem("acUserToken") }
     function logout() { setToken("", null); view.value = "list" }
     function openAuth(tab, backCode) { authTab.value = tab || "login"; backAfterAuth.value = backCode || ""; authErr.value = ""; view.value = "auth"; window.scrollTo(0, 0) }
     function goAccount() { if (!token.value) { openAuth("login"); return } loadProfile(); view.value = "account"; window.scrollTo(0, 0) }
@@ -628,10 +666,12 @@ const App = {
     onMounted(async () => {
       document.addEventListener("click", onExtDocClick); document.addEventListener("keydown", onExtDocKey)
       loadPub(); loadCats(); loadSites(); loadRegForm(); loadVerifyCfg(); loadProfile(); await loadList()
-      const hm = location.hash.match(/^#(?:activity|act)=([A-Za-z0-9_-]+)/)
-      if (hm) { await openDetail({ code: decodeURIComponent(hm[1]) }) }
-      else if (location.hash === "#my") { if (token.value) view.value = "myregs"; }
-      timer = setInterval(() => { nowTick.value = Date.now() }, 300)
+      if (!authDraftRestored) {
+        const hm = location.hash.match(/^#(?:activity|act)=([A-Za-z0-9_-]+)/)
+        if (hm) { await openDetail({ code: decodeURIComponent(hm[1]) }) }
+        else if (location.hash === "#my") { if (token.value) view.value = "myregs"; }
+      }
+      timer = setInterval(() => { nowTick.value = Date.now() }, 1000)
       poll = setInterval(() => { if (view.value === "list") loadList() }, 30000)
       connectSse() })
     onUnmounted(() => { clearInterval(timer); clearInterval(poll); if (es) es.close(); document.removeEventListener("click", onExtDocClick); document.removeEventListener("keydown", onExtDocKey) })

@@ -193,7 +193,7 @@ const RichEditor = {
         e("div", { style: "margin-top:10px" }, e("button", { class: "btn sm", onClick: applyMd }, "将 Markdown 应用到正文（替换当前富文本）")))
       else body = e("textarea", { class: "rt-area", style: "width:100%;font-family:monospace", value: props.modelValue || "", onInput: (ev) => emit("update:modelValue", ev.target.value) })
       const tip = e("div", { style: "font-size:12px;color:" + (pasteMsg.value.indexOf("失败") >= 0 ? "#DC2626" : "#6B7280") + ";margin:4px 0 8px" }, pasteMsg.value || "小提示：可直接 Ctrl+V（Mac ⌘+V）粘贴截图或图片自动上传插入；点击正文里的图片会出现蓝框，按住右下角圆点拖拽即可等比缩放，也可用图片上方的小图/中图/大图按钮快捷调整尺寸。")
-      const imgUrlPanel = imgUrlOpen.value ? e("div", { class: "rt-url-panel rt-img-url-panel" }, [
+      const imgUrlPanel = e("div", { class: "rt-url-panel rt-img-url-panel", style: imgUrlOpen.value ? "" : "display:none" }, [
         e("div", { class: "rt-url-title" }, "插入图床图片链接（外链图片，无需上传，不占本站存储）"),
         e("div", { class: "rt-url-row" }, [
           e("input", { class: "inp rt-img-url-inp", value: imgUrlVal.value, onInput: (ev) => { imgUrlVal.value = ev.target.value; imgUrlErr.value = "" }, placeholder: "粘贴图床图片直链 https://…（如 阿里云 OSS / 腾讯云 COS / sm.ms 等）", onKeydown: (ev) => { if (ev.key === "Enter") { ev.preventDefault(); insertImgUrl() } } }),
@@ -202,8 +202,8 @@ const RichEditor = {
         ]),
         imgUrlErr.value ? e("div", { class: "rt-url-err" }, imgUrlErr.value) : null,
         e("div", { class: "rt-url-tip" }, "提示：插入后的外链图片与上传的图片一样，点击图片可拖拽等比缩放；请确保图片链接为 https 且可公开访问。"),
-      ]) : null
-      const docLinkPanel = docLinkOpen.value ? e("div", { class: "rt-url-panel rt-doc-link-panel" }, [
+      ])
+      const docLinkPanel = e("div", { class: "rt-url-panel rt-doc-link-panel", style: docLinkOpen.value ? "" : "display:none" }, [
         e("div", { class: "rt-url-title" }, "插入外部文档链接（语雀 / 飞书 / WPS / 腾讯文档 / 石墨 / Notion 等）—— 读者点击后在当前页面查看内容"),
         e("div", { class: "rt-url-row" }, [
           e("input", { class: "inp rt-doc-url-inp", value: docUrlVal.value, onInput: (ev) => { docUrlVal.value = ev.target.value; docLinkErr.value = "" }, placeholder: "粘贴文档链接 https://…（建议使用公开可访问的分享链接）" }),
@@ -213,7 +213,7 @@ const RichEditor = {
         ]),
         docLinkErr.value ? e("div", { class: "rt-url-err" }, docLinkErr.value) : null,
         e("div", { class: "rt-url-tip" }, "插入后正文会显示「📄 文档标题（点击在当前页面查看）」卡片：C 端点击会先打开站内阅读视图（自动提取正文）；若站点禁止提取或嵌入，可切换到「嵌入原网页」或「新窗口打开」。请确保文档已设置为公开分享。"),
-      ]) : null
+      ])
       return e("div", {}, bar, imgUrlPanel, docLinkPanel, tip, body)
     }
   }
