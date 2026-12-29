@@ -10,9 +10,11 @@ public class HtmlSanitizer {
       .addAttributes("p", "class")
       .addAttributes("a", "target", "rel")
       .addProtocols("img", "src", "http", "https")
-      .addProtocols("a", "href", "http", "https", "mailto");
+      .addProtocols("a", "href", "http", "https", "mailto")
+      .preserveRelativeLinks(true);
   public static String clean(String html) {
     if (html == null || html.isBlank()) return "";
-    return Jsoup.clean(html, SAFE);
+    // 以占位 baseUri 做协议校验后仍保留相对链接（/api/c/media/item/...），同时继续拦截 javascript: 等危险协议
+    return Jsoup.clean(html, "https://sanitizer.invalid/", SAFE);
   }
 }

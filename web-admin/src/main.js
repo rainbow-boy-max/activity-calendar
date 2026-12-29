@@ -33,16 +33,59 @@ function triggerPickImage(cb) {
 const RichEditor = {
   props: ["modelValue"], emits: ["update:modelValue"],
   setup(props, { emit }) {
-    const mode = ref("visual"), mdText = ref(""), editorEl = ref(null), pasteMsg = ref("")
+    const mode = ref("visual"), mdText = ref(""), editorEl = ref(null), wrapEl = ref(null), pasteMsg = ref("")
+    const selBox = ref(null), selW = ref(0)
+    let selImg = null, dragging = null
     function currentHtml() { return editorEl.value ? editorEl.value.innerHTML : (props.modelValue || "") }
     function sync() { emit("update:modelValue", currentHtml()) }
+    function clearImgSelection() {
+      if (selImg) { try { selImg.classList.remove("rt-img-selected") } catch (e) {} }
+      selImg = null; selBox.value = null; selW.value = 0 }
+    function refreshSelBox() {
+      if (!selImg || !wrapEl.value || !editorEl.value || !editorEl.value.contains(selImg)) { selBox.value = null; return }
+      const r = selImg.getBoundingClientRect(), wr = wrapEl.value.getBoundingClientRect()
+      const w = Math.round(r.width || Number(selImg.getAttribute("width")) || 0)
+      const h = Math.round(r.height || (w ? w * 0.6 : 0))
+      selBox.value = { left: Math.round(r.left - wr.left), top: Math.round(r.top - wr.top), width: w, height: h }
+      selW.value = w || Number(selImg.getAttribute("width")) || 0 }
+    function selectImg(img) {
+      if (selImg && selImg !== img) selImg.classList.remove("rt-img-selected")
+      selImg = img; try { img.classList.add("rt-img-selected") } catch (e) {}
+      refreshSelBox() }
+    function setImgWidth(w) {
+      if (!selImg) return
+      if (w === null) { selImg.removeAttribute("width"); selImg.removeAttribute("height") }
+      else { const nw = Math.max(40, Math.min(2000, Math.round(Number(w) || 0))); selImg.setAttribute("width", String(nw)); selImg.removeAttribute("height") }
+      sync(); setTimeout(refreshSelBox, 0) }
+    function startResize(ev) {
+      if (!selImg) return
+      ev.preventDefault(); ev.stopPropagation()
+      const rect = selImg.getBoundingClientRect()
+      const startW = Math.round(rect.width || Number(selImg.getAttribute("width")) || selImg.naturalWidth || 300)
+      const ratio = (rect.width > 0 && rect.height > 0) ? rect.height / rect.width : ((selImg.naturalWidth > 0 && selImg.naturalHeight > 0) ? selImg.naturalHeight / selImg.naturalWidth : 0.6)
+      dragging = { startX: Number(ev.clientX) || 0, startY: Number(ev.clientY) || 0, startW: startW, ratio: ratio }
+      const onMove = (e) => {
+        if (!dragging || !selImg) return
+        const dx = (Number(e.clientX) || 0) - dragging.startX, dy = (Number(e.clientY) || 0) - dragging.startY
+        const useY = Math.abs(dy) > Math.abs(dx)
+        let nw = useY && dragging.ratio > 0 ? dragging.startW + dy / dragging.ratio : dragging.startW + dx
+        nw = Math.max(40, Math.min(2000, Math.round(nw)))
+        selImg.setAttribute("width", String(nw)); selImg.removeAttribute("height"); selW.value = nw
+        if (e.cancelable) e.preventDefault()
+        refreshSelBox() }
+      const onUp = () => { dragging = null; window.removeEventListener("mousemove", onMove); window.removeEventListener("mouseup", onUp); sync(); setTimeout(refreshSelBox, 0) }
+      window.addEventListener("mousemove", onMove); window.addEventListener("mouseup", onUp) }
+    function onEditorMouseDown(ev) { if (ev.target && ev.target.tagName === "IMG") selectImg(ev.target) }
+    function onEditorClick(ev) { if (ev.target && ev.target.tagName === "IMG") selectImg(ev.target); else if (selImg) clearImgSelection() }
+    function onEditorInput() { sync(); if (selImg && editorEl.value && editorEl.value.contains(selImg)) refreshSelBox(); else if (selImg) clearImgSelection() }
     function switchMode(m) {
+      clearImgSelection()
       if (mode.value === "visual" && m !== "visual") { const htm = currentHtml(); emit("update:modelValue", htm); mdText.value = plainText(htm) }
       mode.value = m
       if (m === "visual") setTimeout(() => { if (editorEl.value) editorEl.value.innerHTML = props.modelValue || "" }, 0)
     }
     function plainText(html) { const d = document.createElement("div"); d.innerHTML = html || ""; return d.textContent || "" }
-    function applyMd() { const htm = marked.parse(mdText.value || ""); emit("update:modelValue", htm); mode.value = "visual"; setTimeout(() => { if (editorEl.value) editorEl.value.innerHTML = htm }, 0) }
+    function applyMd() { const htm = marked.parse(mdText.value || ""); clearImgSelection(); emit("update:modelValue", htm); mode.value = "visual"; setTimeout(() => { if (editorEl.value) editorEl.value.innerHTML = htm }, 0) }
     function cmd(name, val) { editorEl.value && editorEl.value.focus(); if (document.execCommand) { try { document.execCommand(name, false, val || null) } catch (e) {} } sync() }
     function addLink() { const u = prompt("请输入链接地址（https://…）"); if (u) cmd("createLink", u) }
     function insertImg() { triggerPickImage((url) => { if (editorEl.value) { editorEl.value.insertAdjacentHTML("beforeend", '<img src="' + url + '">'); sync() } }) }
@@ -67,12 +110,12 @@ const RichEditor = {
       pasteMsg.value = "正在上传粘贴的 " + imgs.length + " 张图片…"
       try {
         for (const f of imgs) { const url = await uploadImageFile(f); insertImgNode(url, range) }
-        pasteMsg.value = "✓ 已粘贴插入 " + imgs.length + " 张图片"
+        pasteMsg.value = "✓ 已粘贴插入 " + imgs.length + " 张图片（点击图片可拖拽缩放）"
       } catch (err) { pasteMsg.value = "图片粘贴上传失败：" + ((err && err.message) || "请重试") }
       setTimeout(() => { pasteMsg.value = "" }, 3500) }
     onMounted(() => { setTimeout(() => { if (editorEl.value) editorEl.value.innerHTML = props.modelValue || "" }, 0) })
     return () => {
-      const btn = (label, fn, on) => e("button", { style: on ? "background:#2F5BEA;color:#fff" : "", onClick: fn }, label)
+      const btn = (label, fn, on) => e("button", { type: "button", style: on ? "background:#2F5BEA;color:#fff" : "", onClick: fn }, label)
       const bar = e("div", { class: "rtb" },
         btn("加粗", () => cmd("bold")), btn("斜体", () => cmd("italic")), btn("标题 H2", () => cmd("formatBlock", "h2")),
         btn("小标题 H3", () => cmd("formatBlock", "h3")), btn("正文", () => cmd("formatBlock", "p")),
@@ -83,14 +126,27 @@ const RichEditor = {
           btn("Markdown", () => switchMode("md"), mode.value === "md"),
           btn("HTML", () => switchMode("html"), mode.value === "html")))
       let body
-      if (mode.value === "visual") body = e("div", { ref: editorEl, class: "rt-area", contenteditable: "true", onInput: sync, onBlur: sync, onPaste: handlePaste })
-      else if (mode.value === "md") body = e("div", {},
+      if (mode.value === "visual") {
+        const visual = e("div", { ref: editorEl, class: "rt-area", contenteditable: "true", onInput: onEditorInput, onBlur: sync, onPaste: handlePaste, onClick: onEditorClick, onMousedown: onEditorMouseDown })
+        const extras = []
+        if (selBox.value && selImg) {
+          extras.push(e("div", { class: "rt-img-bar", style: "left:" + Math.max(0, selBox.value.left) + "px;top:" + Math.max(2, selBox.value.top - 38) + "px" }, [
+            e("span", {}, "图片宽 " + selW.value + "px"),
+            e("button", { type: "button", onClick: () => setImgWidth(320) }, "小图"),
+            e("button", { type: "button", onClick: () => setImgWidth(560) }, "中图"),
+            e("button", { type: "button", onClick: () => setImgWidth(860) }, "大图"),
+            e("button", { type: "button", onClick: () => setImgWidth(null) }, "原始尺寸"),
+          ]))
+          extras.push(e("div", { class: "rt-resize-handle", title: "按住拖动调整图片大小", onMousedown: startResize, style: "left:" + (selBox.value.left + selBox.value.width - 9) + "px;top:" + (selBox.value.top + selBox.value.height - 9) + "px" }))
+        }
+        body = e("div", { class: "rt-wrap", ref: wrapEl }, [visual].concat(extras))
+      } else if (mode.value === "md") body = e("div", {},
         e("div", { class: "md-split" },
           e("textarea", { class: "rt-area", style: "font-family:monospace", value: mdText.value, onInput: (ev) => mdText.value = ev.target.value, placeholder: "输入 Markdown 文本…" }),
           e("div", { class: "md-preview rich-body", innerHTML: marked.parse(mdText.value || "") })),
         e("div", { style: "margin-top:10px" }, e("button", { class: "btn sm", onClick: applyMd }, "将 Markdown 应用到正文（替换当前富文本）")))
       else body = e("textarea", { class: "rt-area", style: "width:100%;font-family:monospace", value: props.modelValue || "", onInput: (ev) => emit("update:modelValue", ev.target.value) })
-      const tip = e("div", { style: "font-size:12px;color:" + (pasteMsg.value.indexOf("失败") >= 0 ? "#DC2626" : "#6B7280") + ";margin:4px 0 8px" }, pasteMsg.value || "小提示：在上方可视化区域可直接 Ctrl+V（Mac ⌘+V）粘贴复制的截图或图片，自动上传并插入光标处。")
+      const tip = e("div", { style: "font-size:12px;color:" + (pasteMsg.value.indexOf("失败") >= 0 ? "#DC2626" : "#6B7280") + ";margin:4px 0 8px" }, pasteMsg.value || "小提示：可直接 Ctrl+V（Mac ⌘+V）粘贴截图或图片自动上传插入；点击正文里的图片会出现蓝框，按住右下角圆点拖拽即可等比缩放，也可用图片上方的小图/中图/大图按钮快捷调整尺寸。")
       return e("div", {}, bar, tip, body)
     }
   }
@@ -1226,6 +1282,7 @@ function renderActivityEdit(vm) {
           e("label", { class: "lbl" }, "头图（封面大图）"),
           a.coverUrl ? e("div", { class: "upload-prev" }, e("img", { src: a.coverUrl })) : null,
           e("div", { class: "upload-box", onClick: uploadCover }, vm.uploadCoverBusy ? "图片上传中…" : (a.coverUrl ? "点击更换头图" : "点击上传封面头图")),
+          e("div", { class: "upload-hint" }, "建议头图尺寸：1200 × 675 px（16:9 横版，宽高比约 1.78:1），最小建议 800 × 450 px；支持 JPG / PNG / WebP，文件 ≤ 10MB。列表卡片与详情页顶部按横版裁切展示，请把主体放在画面中央并适当留白，文字不要贴边以免被裁切。"),
           e("label", { class: "lbl" }, "活动公开图文介绍（富文本，支持直接粘贴图片）"),
           h(RichEditor, { modelValue: a.contentHtml, "onUpdate:modelValue": (v) => a.contentHtml = v })),
         voucherCard, editRuleCard, docCard, formCard),
