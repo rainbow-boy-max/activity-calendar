@@ -35,6 +35,8 @@ const RichEditor = {
   setup(props, { emit }) {
     const mode = ref("visual"), mdText = ref(""), editorEl = ref(null), wrapEl = ref(null), pasteMsg = ref("")
     const selBox = ref(null), selW = ref(0)
+    const imgUrlOpen = ref(false), imgUrlVal = ref(""), imgUrlErr = ref("")
+    const docLinkOpen = ref(false), docUrlVal = ref(""), docTitleVal = ref(""), docLinkErr = ref("")
     let selImg = null, dragging = null
     function currentHtml() { return editorEl.value ? editorEl.value.innerHTML : (props.modelValue || "") }
     function sync() { emit("update:modelValue", currentHtml()) }
@@ -76,7 +78,7 @@ const RichEditor = {
       const onUp = () => { dragging = null; window.removeEventListener("mousemove", onMove); window.removeEventListener("mouseup", onUp); sync(); setTimeout(refreshSelBox, 0) }
       window.addEventListener("mousemove", onMove); window.addEventListener("mouseup", onUp) }
     function onEditorMouseDown(ev) { if (ev.target && ev.target.tagName === "IMG") selectImg(ev.target) }
-    function onEditorClick(ev) { if (ev.target && ev.target.tagName === "IMG") selectImg(ev.target); else if (selImg) clearImgSelection() }
+    function onEditorClick(ev) { if (ev.target && ev.target.closest && ev.target.closest("a")) { ev.preventDefault(); return } if (ev.target && ev.target.tagName === "IMG") selectImg(ev.target); else if (selImg) clearImgSelection() }
     function onEditorInput() { sync(); if (selImg && editorEl.value && editorEl.value.contains(selImg)) refreshSelBox(); else if (selImg) clearImgSelection() }
     function switchMode(m) {
       clearImgSelection()
@@ -94,6 +96,47 @@ const RichEditor = {
       if (range && editorEl.value) { range.insertNode(img); range.setStartAfter(img); range.collapse(true) }
       else if (editorEl.value) editorEl.value.appendChild(img)
       sync() }
+    function appendAtCaret(node) {
+      if (!editorEl.value) return
+      let range = null
+      try { const sel = window.getSelection(); if (sel && sel.rangeCount > 0 && editorEl.value.contains(sel.anchorNode)) { range = sel.getRangeAt(0).cloneRange(); range.collapse(false) } } catch (e) { range = null }
+      if (range) { range.insertNode(node); try { range.setStartAfter(node); range.collapse(true); const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range) } catch (e) {} }
+      else editorEl.value.appendChild(node)
+    }
+    function docPlatformOf(u) {
+      try { const h = new URL(u).hostname.toLowerCase()
+        if (h.endsWith("yuque.com")) return "语雀"
+        if (h.endsWith("feishu.cn") || h.endsWith("larksuite.com")) return "飞书"
+        if (h.endsWith("kdocs.cn") || h.endsWith("wps.cn") || h.endsWith("wps.com")) return "WPS 文档"
+        if (h.endsWith("docs.qq.com")) return "腾讯文档"
+        if (h.endsWith("shimo.im")) return "石墨文档"
+        if (h.endsWith("notion.so") || h.endsWith("notion.site")) return "Notion"
+        if (h.endsWith("docs.google.com")) return "Google 文档"
+        if (h.endsWith("dingtalk.com")) return "钉钉文档"
+        return h || "外部文档"
+      } catch (e) { return "外部文档" } }
+    function insertImgUrl() {
+      imgUrlErr.value = ""
+      if (mode.value !== "visual") { imgUrlErr.value = "请先切换到「可视化」模式再插入图床图片链接"; return }
+      const u = String(imgUrlVal.value || "").trim()
+      if (!/^https:\/\/[^\s"'<>]+$/i.test(u)) { imgUrlErr.value = "请输入 https:// 开头的图床图片直链（如 https://s2.loli.net/xxx.png）"; return }
+      if (!editorEl.value) { imgUrlErr.value = "编辑器尚未就绪，请稍后再试"; return }
+      const img = document.createElement("img"); img.src = u; img.alt = "图片"
+      appendAtCaret(img); sync(); imgUrlOpen.value = false; imgUrlVal.value = ""
+      pasteMsg.value = "✓ 已插入图床图片链接（点击图片可拖拽缩放）"
+      setTimeout(() => { if (pasteMsg.value.indexOf("图床图片链接") >= 0) pasteMsg.value = "" }, 3500) }
+    function insertDocLink() {
+      docLinkErr.value = ""
+      if (mode.value !== "visual") { docLinkErr.value = "请先切换到「可视化」模式再插入文档链接"; return }
+      const u = String(docUrlVal.value || "").trim()
+      if (!/^https:\/\/[^\s"'<>]+$/i.test(u)) { docLinkErr.value = "请输入 https:// 开头的文档链接（语雀 / 飞书 / WPS / 腾讯文档 / 石墨等）"; return }
+      if (!editorEl.value) { docLinkErr.value = "编辑器尚未就绪，请稍后再试"; return }
+      const plat = docPlatformOf(u), t = String(docTitleVal.value || "").trim() || (plat + "文档")
+      const aEl = document.createElement("a"); aEl.href = u; aEl.target = "_blank"; aEl.rel = "noopener noreferrer"; aEl.className = "ext-doc-link"; aEl.setAttribute("data-ext-doc", "1"); aEl.setAttribute("data-ext-title", t); aEl.setAttribute("data-ext-platform", plat); aEl.textContent = "📄 " + t + "（点击在当前页面查看）"
+      appendAtCaret(aEl); const sp = document.createElement("span"); sp.innerHTML = "&nbsp;"; editorEl.value.appendChild(sp); sync()
+      docLinkOpen.value = false; docUrlVal.value = ""; docTitleVal.value = ""
+      pasteMsg.value = "✓ 已插入「" + plat + "」文档链接（C 端点击后将在当前页面打开阅读视图）"
+      setTimeout(() => { if (pasteMsg.value.indexOf("文档链接") >= 0) pasteMsg.value = "" }, 3500) }
     async function handlePaste(ev) {
       const cd = ev.clipboardData
       if (!cd || !cd.items) return
@@ -120,7 +163,10 @@ const RichEditor = {
         btn("加粗", () => cmd("bold")), btn("斜体", () => cmd("italic")), btn("标题 H2", () => cmd("formatBlock", "h2")),
         btn("小标题 H3", () => cmd("formatBlock", "h3")), btn("正文", () => cmd("formatBlock", "p")),
         btn("引用", () => cmd("formatBlock", "blockquote")), btn("列表", () => cmd("insertUnorderedList")),
-        btn("链接", addLink), btn("上传图片（也可直接粘贴）", insertImg), btn("清除格式", () => cmd("removeFormat")),
+        btn("链接", addLink), btn("上传图片（也可直接粘贴）", insertImg),
+        e("button", { type: "button", class: "rt-img-url-btn", onClick: () => { imgUrlOpen.value = !imgUrlOpen.value; if (imgUrlOpen.value) docLinkOpen.value = false; imgUrlErr.value = "" } }, "图床图片链接"),
+        e("button", { type: "button", class: "rt-doc-link-btn", onClick: () => { docLinkOpen.value = !docLinkOpen.value; if (docLinkOpen.value) imgUrlOpen.value = false; docLinkErr.value = "" } }, "插入文档链接"),
+        btn("清除格式", () => cmd("removeFormat")),
         e("div", { style: "margin-left:auto;display:flex;gap:4px;flex-wrap:wrap" },
           btn("可视化", () => switchMode("visual"), mode.value === "visual"),
           btn("Markdown", () => switchMode("md"), mode.value === "md"),
@@ -147,7 +193,28 @@ const RichEditor = {
         e("div", { style: "margin-top:10px" }, e("button", { class: "btn sm", onClick: applyMd }, "将 Markdown 应用到正文（替换当前富文本）")))
       else body = e("textarea", { class: "rt-area", style: "width:100%;font-family:monospace", value: props.modelValue || "", onInput: (ev) => emit("update:modelValue", ev.target.value) })
       const tip = e("div", { style: "font-size:12px;color:" + (pasteMsg.value.indexOf("失败") >= 0 ? "#DC2626" : "#6B7280") + ";margin:4px 0 8px" }, pasteMsg.value || "小提示：可直接 Ctrl+V（Mac ⌘+V）粘贴截图或图片自动上传插入；点击正文里的图片会出现蓝框，按住右下角圆点拖拽即可等比缩放，也可用图片上方的小图/中图/大图按钮快捷调整尺寸。")
-      return e("div", {}, bar, tip, body)
+      const imgUrlPanel = imgUrlOpen.value ? e("div", { class: "rt-url-panel rt-img-url-panel" }, [
+        e("div", { class: "rt-url-title" }, "插入图床图片链接（外链图片，无需上传，不占本站存储）"),
+        e("div", { class: "rt-url-row" }, [
+          e("input", { class: "inp rt-img-url-inp", value: imgUrlVal.value, onInput: (ev) => { imgUrlVal.value = ev.target.value; imgUrlErr.value = "" }, placeholder: "粘贴图床图片直链 https://…（如 阿里云 OSS / 腾讯云 COS / sm.ms 等）", onKeydown: (ev) => { if (ev.key === "Enter") { ev.preventDefault(); insertImgUrl() } } }),
+          e("button", { type: "button", class: "btn sm rt-img-url-ok", onClick: insertImgUrl }, "插入图片"),
+          e("button", { type: "button", class: "btn sm line rt-img-url-cancel", onClick: () => { imgUrlOpen.value = false; imgUrlErr.value = "" } }, "取消"),
+        ]),
+        imgUrlErr.value ? e("div", { class: "rt-url-err" }, imgUrlErr.value) : null,
+        e("div", { class: "rt-url-tip" }, "提示：插入后的外链图片与上传的图片一样，点击图片可拖拽等比缩放；请确保图片链接为 https 且可公开访问。"),
+      ]) : null
+      const docLinkPanel = docLinkOpen.value ? e("div", { class: "rt-url-panel rt-doc-link-panel" }, [
+        e("div", { class: "rt-url-title" }, "插入外部文档链接（语雀 / 飞书 / WPS / 腾讯文档 / 石墨 / Notion 等）—— 读者点击后在当前页面查看内容"),
+        e("div", { class: "rt-url-row" }, [
+          e("input", { class: "inp rt-doc-url-inp", value: docUrlVal.value, onInput: (ev) => { docUrlVal.value = ev.target.value; docLinkErr.value = "" }, placeholder: "粘贴文档链接 https://…（建议使用公开可访问的分享链接）" }),
+          e("input", { class: "inp rt-doc-title-inp", style: "max-width:240px", value: docTitleVal.value, onInput: (ev) => { docTitleVal.value = ev.target.value; docLinkErr.value = "" }, placeholder: "链接标题（选填，留空自动识别）" }),
+          e("button", { type: "button", class: "btn sm rt-doc-link-ok", onClick: insertDocLink }, "插入文档链接"),
+          e("button", { type: "button", class: "btn sm line rt-doc-link-cancel", onClick: () => { docLinkOpen.value = false; docLinkErr.value = "" } }, "取消"),
+        ]),
+        docLinkErr.value ? e("div", { class: "rt-url-err" }, docLinkErr.value) : null,
+        e("div", { class: "rt-url-tip" }, "插入后正文会显示「📄 文档标题（点击在当前页面查看）」卡片：C 端点击会先打开站内阅读视图（自动提取正文）；若站点禁止提取或嵌入，可切换到「嵌入原网页」或「新窗口打开」。请确保文档已设置为公开分享。"),
+      ]) : null
+      return e("div", {}, bar, imgUrlPanel, docLinkPanel, tip, body)
     }
   }
 }
@@ -1155,6 +1222,7 @@ function renderActivityEdit(vm) {
   if (!a) return e("div", {})
   const dt = (label, key, cls) => e("div", { class: "fld" }, e("label", { class: "lbl", style: "margin-top:0" }, label), e("input", { type: "datetime-local", step: "1", class: "inp " + (cls || ""), value: a[key] || "", onInput: (ev) => a[key] = ev.target.value }))
   const uploadCover = () => { vm.uploadCoverBusy = true; triggerPickImage((url) => { a.coverUrl = url; vm.uploadCoverBusy = false; vm.toast("封面已上传") }) }
+  const applyCoverUrl = () => { const u = String(a.coverUrl || "").trim(); if (!u) { vm.toast("请先填写图床图片链接"); return } if (!/^https:\/\/[^\s"'<>]+$/i.test(u)) { vm.toast("图床图片链接需以 https:// 开头"); return } a.coverUrl = u; vm.toast("已使用图床链接作为头图，保存活动后生效") }
   const catSelect = e("div", { class: "fld" }, e("label", { class: "lbl", style: "margin-top:0" }, "活动分类（来自分类树，最多三级）"),
     e("select", { class: "inp act-cat-sel", value: a.categoryId || "", onChange: (ev) => { a.categoryId = ev.target.value; const found = vm.categories.find((c) => String(c.id) === ev.target.value); a.category = found ? found.name : a.category } },
       e("option", { value: "" }, "请选择分类…"),
@@ -1329,7 +1397,12 @@ function renderActivityEdit(vm) {
           e("label", { class: "lbl" }, "头图（封面大图）"),
           a.coverUrl ? e("div", { class: "upload-prev" }, e("img", { src: a.coverUrl })) : null,
           e("div", { class: "upload-box", onClick: uploadCover }, vm.uploadCoverBusy ? "图片上传中…" : (a.coverUrl ? "点击更换头图" : "点击上传封面头图")),
+          e("div", { class: "cover-url-row" }, [
+            e("input", { class: "inp cover-url-inp", value: a.coverUrl && !String(a.coverUrl).startsWith("/api/c/media/item/") ? a.coverUrl : "", onInput: (ev) => a.coverUrl = ev.target.value.trim(), placeholder: "或粘贴图床图片直链 https://…（外链图片，不用上传、不占本站存储）" }),
+            e("button", { type: "button", class: "btn sm line cover-url-btn", onClick: applyCoverUrl }, "使用图床链接"),
+          ]),
           e("div", { class: "upload-hint" }, "建议头图尺寸：1200 × 675 px（16:9 横版，宽高比约 1.78:1），最小建议 800 × 450 px；支持 JPG / PNG / WebP，文件 ≤ 10MB。列表卡片与详情页顶部按横版裁切展示，请把主体放在画面中央并适当留白，文字不要贴边以免被裁切。"),
+          e("div", { class: "upload-hint", style: "margin-top:-4px" }, "想更快？也可以使用图床/对象存储的 https 图片直链（如阿里云 OSS、腾讯云 COS、sm.ms 等）：把链接粘贴到上方输入框后点「使用图床链接」，C 端会直接加载这张外链图片，无需上传大文件。"),
           e("label", { class: "lbl" }, "活动公开图文介绍（富文本，支持直接粘贴图片）"),
           h(RichEditor, { modelValue: a.contentHtml, "onUpdate:modelValue": (v) => a.contentHtml = v })),
         voucherCard, editRuleCard, docCard, formCard),

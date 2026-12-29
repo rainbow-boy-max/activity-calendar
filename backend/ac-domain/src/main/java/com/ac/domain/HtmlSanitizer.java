@@ -8,7 +8,7 @@ public class HtmlSanitizer {
       .addTags("h1", "h2", "h3", "hr", "figure", "figcaption")
       .addAttributes("img", "src", "alt", "title", "width", "height")
       .addAttributes("p", "class")
-      .addAttributes("a", "target", "rel")
+      .addAttributes("a", "target", "rel", "class", "data-ext-doc", "data-ext-title", "data-ext-platform")
       .addProtocols("img", "src", "http", "https")
       .addProtocols("a", "href", "http", "https", "mailto")
       .preserveRelativeLinks(true);

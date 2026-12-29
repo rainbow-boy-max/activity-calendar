@@ -199,6 +199,41 @@ const App = {
       if (isPhone) { bindPhoneVal.value = ""; bindPhonePw.value = ""; bindMsg.value = "手机号已绑定，现在可以使用手机号 + 密码 / 手机号 + 短信验证码登录" }
       else { bindEmailVal.value = ""; bindEmailPw.value = ""; bindMsg.value = "邮箱已绑定，现在可以使用邮箱 + 密码 / 邮箱 + 邮箱验证码登录" } }
     const posterOpen = ref(false), posterBusy = ref(false), posterErr = ref(""), posterUrl = ref(""), posterTip = ref(""), posterCode = ref("")
+    const EXT_DOC_HOSTS = ["yuque.com", "feishu.cn", "larksuite.com", "kdocs.cn", "wps.cn", "wps.com", "docs.qq.com", "shimo.im", "notion.so", "notion.site", "docs.google.com", "dingtalk.com"]
+    const extDocOpen = ref(false), extDocUrl = ref(""), extDocTitle = ref(""), extDocPlatform = ref(""), extDocMode = ref("read"), extDocRead = ref(null), extDocBusy = ref(false), extDocErr = ref(""), extDocEmbedKey = ref(0)
+    function extHostOf(u) { try { return new URL(u, location.href).hostname.toLowerCase() } catch (e) { return "" } }
+    function isDocHost(host) { return EXT_DOC_HOSTS.some((d) => host === d || host.endsWith("." + d)) }
+    function docPlatformOf(u) { const h = extHostOf(u); if (h.endsWith("yuque.com")) return "语雀"; if (h.endsWith("feishu.cn") || h.endsWith("larksuite.com")) return "飞书"; if (h.endsWith("kdocs.cn") || h.endsWith("wps.cn") || h.endsWith("wps.com")) return "WPS 文档"; if (h.endsWith("docs.qq.com")) return "腾讯文档"; if (h.endsWith("shimo.im")) return "石墨文档"; if (h.endsWith("notion.so") || h.endsWith("notion.site")) return "Notion"; if (h.endsWith("docs.google.com")) return "Google 文档"; if (h.endsWith("dingtalk.com")) return "钉钉文档"; return "外部文档" }
+    async function loadExtDocRead() {
+      if (!extDocUrl.value) return
+      extDocBusy.value = true; extDocErr.value = ""
+      const r = await api("/api/c/ext-doc/read?url=" + encodeURIComponent(extDocUrl.value), "GET", null, false)
+      extDocBusy.value = false
+      if (r.code === 0 && r.data) { extDocRead.value = r.data; if (r.data.title && (!extDocTitle.value || extDocTitle.value === (extDocPlatform.value + "文档"))) extDocTitle.value = r.data.title }
+      else { extDocErr.value = r.message || "读取文档内容失败"; extDocRead.value = null } }
+    function openExtDoc(url, title, platform) {
+      if (!/^https?:\/\//i.test(String(url || ""))) return
+      extDocUrl.value = url; extDocPlatform.value = platform || docPlatformOf(url); extDocTitle.value = title || (extDocPlatform.value + "文档")
+      extDocRead.value = null; extDocErr.value = ""; extDocBusy.value = false; extDocOpen.value = true
+      if (isDocHost(extHostOf(url))) { extDocMode.value = "read"; loadExtDocRead() }
+      else { extDocMode.value = "embed"; extDocEmbedKey.value++; extDocRead.value = { unsupported: true } } }
+    function switchExtDoc(mode) {
+      if (mode === "embed") { extDocMode.value = "embed"; extDocEmbedKey.value++; return }
+      extDocMode.value = "read"
+      if (!isDocHost(extHostOf(extDocUrl.value))) { extDocErr.value = "该网站暂不支持自动提取正文，请使用「嵌入原网页」或「新窗口打开」"; extDocRead.value = null; return }
+      if (!extDocRead.value || extDocErr.value) loadExtDocRead() }
+    function closeExtDoc() { extDocOpen.value = false; extDocBusy.value = false; extDocErr.value = "" }
+    function onExtDocClick(ev) {
+      const a = ev.target && ev.target.closest ? ev.target.closest("a") : null
+      if (!a) return
+      const href = a.getAttribute("href") || ""
+      if (!/^https?:\/\//i.test(href)) return
+      const host = extHostOf(href)
+      if (!a.classList.contains("ext-doc-link") && !isDocHost(host)) return
+      ev.preventDefault()
+      const t = a.getAttribute("data-ext-title") || (a.textContent || "").replace(/^📄\s*/, "").replace(/（点击在当前页面查看）\s*$/, "").trim()
+      openExtDoc(href, t, a.getAttribute("data-ext-platform") || docPlatformOf(href)) }
+    function onExtDocKey(ev) { if (ev.key === "Escape" && extDocOpen.value) closeExtDoc() }
     async function openPoster() {
       const c = current.value; if (!c || !c.code) return
       posterOpen.value = true; posterBusy.value = true; posterErr.value = ""; posterTip.value = ""; posterUrl.value = ""; posterCode.value = c.code
@@ -570,6 +605,7 @@ const App = {
         es.onerror = () => { sseOn.value = false }
       } catch (x) { sseOn.value = false } }
     onMounted(async () => {
+      document.addEventListener("click", onExtDocClick); document.addEventListener("keydown", onExtDocKey)
       loadPub(); loadCats(); loadSites(); loadRegForm(); loadVerifyCfg(); loadProfile(); await loadList()
       const hm = location.hash.match(/^#(?:activity|act)=([A-Za-z0-9_-]+)/)
       if (hm) { await openDetail({ code: decodeURIComponent(hm[1]) }) }
@@ -577,7 +613,7 @@ const App = {
       timer = setInterval(() => { nowTick.value = Date.now() }, 300)
       poll = setInterval(() => { if (view.value === "list") loadList() }, 30000)
       connectSse() })
-    onUnmounted(() => { clearInterval(timer); clearInterval(poll); if (es) es.close() })
+    onUnmounted(() => { clearInterval(timer); clearInterval(poll); if (es) es.close(); document.removeEventListener("click", onExtDocClick); document.removeEventListener("keydown", onExtDocKey) })
     const myMatchedActs = computed(() => profile.value ? list.value.filter((a) => a.scope_type === "SITE" && siteMatchesOf(a, profile.value)) : [])
 
     return { view, list, filter, current, formFields, catNodes, selL1, selL2, selL3, l1Cats, l2Cats, l3Cats, activeCatKey,
@@ -588,7 +624,7 @@ const App = {
       vQueryCode, vQueryTail, myMatchedActs, filtered, cdOf, fmt, fieldControl, voucherFieldControl, openAuth, goAccount, logout,
       doLogin, doLoginByCode, addRegRow, delRegRow, doRegister, nicknameDraft, profileBusy, nickMsg, nickErr, bindPhoneVal, bindPhonePw, bindEmailVal, bindEmailPw, bindBusy, bindMsg, bindErr, copyUserId, updateNickname, bindContact, addMySite, openDetail, goList, goQuery, unlockMemberDocs, loadVoucherView,
       submitReg, submitVoucher, copyCode, doQuery, startEdit, saveEdit, cancelReg,
-      onConsentScroll, openConsentModal, onConsentBoxChange, onPolicyBoxChange, fillStrongPw, agreeConsent, regPw2, agreeUser, agreePrivacy, userRead, privacyRead, consentTopic, policies, catChildren, myRegs, myLoading, myMsg, editMineId, editMineVals, loadMyRegs, goMyRegs, activeRegForCode, toggleEditMine, saveEditMine, cancelMineByUser, verifyCfg, loginCode, regCode, regCodeChannel, resetIdf, resetCode, resetPw, cdKey, cdLeft, mockHint, authOk, sendVerifyCode, doResetPassword, oldPw, chgPw, chgPw2, chgMsg, chgErr, chgBusy, changeMyPassword, fillStrongChgPw, posterOpen, posterBusy, posterErr, posterUrl, posterTip, openPoster, sharePosterNow, downloadPosterNow, copyShareLink, closePoster }
+      onConsentScroll, openConsentModal, onConsentBoxChange, onPolicyBoxChange, fillStrongPw, agreeConsent, regPw2, agreeUser, agreePrivacy, userRead, privacyRead, consentTopic, policies, catChildren, myRegs, myLoading, myMsg, editMineId, editMineVals, loadMyRegs, goMyRegs, activeRegForCode, toggleEditMine, saveEditMine, cancelMineByUser, verifyCfg, loginCode, regCode, regCodeChannel, resetIdf, resetCode, resetPw, cdKey, cdLeft, mockHint, authOk, sendVerifyCode, doResetPassword, oldPw, chgPw, chgPw2, chgMsg, chgErr, chgBusy, changeMyPassword, fillStrongChgPw, posterOpen, posterBusy, posterErr, posterUrl, posterTip, openPoster, sharePosterNow, downloadPosterNow, copyShareLink, closePoster, extDocOpen, extDocUrl, extDocTitle, extDocPlatform, extDocMode, extDocRead, extDocBusy, extDocErr, extDocEmbedKey, openExtDoc, closeExtDoc, switchExtDoc }
   },
   render() {
     const vm = this
@@ -598,7 +634,7 @@ const App = {
     else if (vm.view === "my" || vm.view === "myregs") main = renderCMyRegs(vm)
     else if (vm.view === "auth") main = renderCAuth(vm)
     else main = renderCAccount(vm)
-    return e("div", {}, renderCHeader(vm), main, vm.consentOpen ? renderCConsent(vm) : null, vm.posterOpen ? renderPosterModal(vm) : null)
+    return e("div", {}, renderCHeader(vm), main, vm.consentOpen ? renderCConsent(vm) : null, vm.posterOpen ? renderPosterModal(vm) : null, vm.extDocOpen ? renderExtDocModal(vm) : null)
   }
 }
 
@@ -1162,6 +1198,61 @@ function renderPolicyBoxes(vm) {
     row("user", vm.agreeUser, vm.userRead, "用户服务协议", ua),
     row("privacy", vm.agreePrivacy, vm.privacyRead, "隐私政策", pp),
   ]) }
+function renderExtDocModal(vm) {
+  let content
+  if (vm.extDocMode === "embed") {
+    content = e("div", { class: "ext-doc-embed-wrap" }, [
+      e("iframe", { key: "edf" + vm.extDocEmbedKey, class: "ext-doc-frame", src: vm.extDocUrl, title: vm.extDocTitle || "外部文档", sandbox: "allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer" }),
+      e("div", { class: "ext-doc-embed-tip" }, "若上方空白或提示拒绝连接，说明该文档站点禁止被嵌入（如飞书部分页面）；请切回「阅读视图」或点击「新窗口打开 ↗」。"),
+    ])
+  } else if (vm.extDocBusy) {
+    content = e("div", { class: "ext-doc-loading" }, "正在提取文档正文，请稍候…")
+  } else if (vm.extDocErr) {
+    content = e("div", { class: "ext-doc-error" }, [
+      e("p", { class: "ext-doc-err-text" }, vm.extDocErr),
+      e("div", { class: "ext-doc-err-actions" }, [
+        e("button", { type: "button", class: "btn sm", onClick: () => vm.switchExtDoc("embed") }, "嵌入原网页"),
+        e("a", { class: "btn sm line", href: vm.extDocUrl, target: "_blank", rel: "noopener noreferrer" }, "新窗口打开 ↗"),
+      ]),
+    ])
+  } else {
+    const r = vm.extDocRead || {}
+    const body = r.contentHtml ? e("div", { class: "ext-doc-read rich-body", innerHTML: DOMPurify.sanitize(r.contentHtml) })
+      : e("div", { class: "ext-doc-empty" }, [
+          e("p", { style: "margin:0 0 8px;font-weight:600;color:#374151" }, "该页面由浏览器脚本动态渲染，未能提取到文字正文"),
+          r.description ? e("p", { class: "ext-doc-desc" }, "页面摘要：" + r.description) : null,
+          e("p", { style: "margin:8px 0 0;color:#6B7280;font-size:13px;line-height:1.7" }, "已尝试在当前页面直接嵌入原网页（下方区域）；若该站点禁止被嵌入，下方可能空白或提示拒绝连接，可点击「新窗口打开」。"),
+          e("div", { class: "ext-doc-inline-embed-wrap" }, [
+            e("iframe", { key: "edi" + vm.extDocEmbedKey, class: "ext-doc-frame ext-doc-frame-inline", src: vm.extDocUrl, title: vm.extDocTitle || "外部文档", sandbox: "allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer" }),
+          ]),
+          e("div", { class: "ext-doc-err-actions" }, [
+            e("a", { class: "btn sm line", href: vm.extDocUrl, target: "_blank", rel: "noopener noreferrer" }, "新窗口打开 ↗"),
+          ]),
+        ])
+    content = e("div", { class: "ext-doc-read-wrap" }, [
+      body,
+      r.contentHtml ? e("div", { class: "ext-doc-foot" }, "以上为系统自动提取的阅读视图，排版可能与原文略有差异" + (r.truncated ? "（内容较长已截断）" : "") + "；如需完整样式，可切换「嵌入原网页」或「新窗口打开」。") : null,
+    ])
+  }
+  return e("div", { class: "notice-mask ext-doc-mask", onClick: (ev) => { if (ev.target === ev.currentTarget) vm.closeExtDoc() } },
+    e("div", { class: "ext-doc-modal", role: "dialog", "aria-label": "外部文档阅读器" }, [
+      e("div", { class: "ext-doc-head" }, [
+        e("div", { class: "ext-doc-title-wrap" }, [
+          e("span", { class: "ext-doc-badge" }, vm.extDocPlatform || "文档"),
+          e("b", { class: "ext-doc-title" }, vm.extDocTitle || "外部文档"),
+        ]),
+        e("div", { class: "ext-doc-actions" }, [
+          e("button", { type: "button", class: "ext-doc-tab ext-doc-tab-read" + (vm.extDocMode === "read" ? " on" : ""), onClick: () => vm.switchExtDoc("read") }, "阅读视图"),
+          e("button", { type: "button", class: "ext-doc-tab ext-doc-tab-embed" + (vm.extDocMode === "embed" ? " on" : ""), onClick: () => vm.switchExtDoc("embed") }, "嵌入原网页"),
+          e("a", { class: "ext-doc-newtab", href: vm.extDocUrl, target: "_blank", rel: "noopener noreferrer" }, "新窗口打开 ↗"),
+          e("button", { type: "button", class: "ext-doc-close", "aria-label": "关闭", onClick: vm.closeExtDoc }, "✕"),
+        ]),
+      ]),
+      e("div", { class: "ext-doc-url-line" }, vm.extDocUrl),
+      e("div", { class: "ext-doc-body" }, content),
+    ]))
+}
+
 function renderPosterModal(vm) {
   const c = vm.current || {}
   return e("div", { class: "notice-mask poster-mask", onClick: (ev) => { if (ev.target === ev.currentTarget) vm.closePoster() } },

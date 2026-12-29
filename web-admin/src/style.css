@@ -281,3 +281,17 @@ input[type=checkbox]{width:18px;height:18px;accent-color:#2F5BEA}
 .media-preview-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
 .media-preview-body{max-width:100%;max-height:72vh;object-fit:contain;border-radius:10px;background:#0B1220;margin:0 auto;display:block}
 .media-preview-file{padding:24px 12px;text-align:center}
+
+/* 图床链接头图 & 富文本外链面板 */
+.cover-url-row{display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap}
+.cover-url-row .cover-url-inp{flex:1;min-width:220px}
+.cover-url-row .cover-url-btn{flex-shrink:0}
+.rt-url-panel{margin:0 0 10px;padding:10px 12px;border:1px solid rgba(47,91,234,.22);background:#F6F9FF;border-radius:10px}
+.rt-url-title{font-size:12.5px;font-weight:600;color:#1E3A8A;margin-bottom:8px}
+.rt-url-row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.rt-url-row .inp{flex:1;min-width:200px;font-size:12.5px;padding:7px 10px}
+.rt-url-row .btn{font-size:12px;padding:7px 12px;flex-shrink:0}
+.rt-url-err{font-size:12px;color:#DC2626;margin-top:6px}
+.rt-url-tip{font-size:11.5px;color:#6B7280;margin-top:6px;line-height:1.6}
+.rt-area a.ext-doc-link{display:inline-flex;align-items:center;gap:4px;padding:7px 12px;margin:6px 0;border-radius:10px;background:#EEF4FF;border:1px solid #C7D9FF;color:#1D4ED8!important;font-weight:600;font-size:14px;text-decoration:none!important;cursor:pointer}
+.rt-area a.ext-doc-link:hover{background:#E0ECFF}

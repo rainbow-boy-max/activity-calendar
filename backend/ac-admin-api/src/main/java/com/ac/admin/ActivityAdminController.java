@@ -22,6 +22,15 @@ public class ActivityAdminController {
   public ActivityAdminController(ActivityStore store, FormLibStore formLibStore, ActivityExtraStore extra, AuditWriter audit) {
     this.store = store; this.formLibStore = formLibStore; this.extra = extra; this.audit = audit; }
 
+  /** 头图允许：空 / 本站已上传媒体（/api/c/media/item/...）/ https 图床直链（CSP img-src 允许 https:） */
+  private static String coverUrlError(String cover) {
+    if (cover == null || cover.isBlank()) return null;
+    String c = cover.trim();
+    if (c.startsWith("/api/c/media/item/")) return null;
+    if (c.matches("(?i)^https://[^\\s\"'<>]{4,1500}$")) return null;
+    return "头图链接必须为 https:// 开头的图床图片直链（可先上传到本站图床，或粘贴外链）";
+  }
+
   private long uid(HttpServletRequest req) { AdminPrincipal p = (AdminPrincipal) req.getAttribute("principal"); return Long.parseLong(p.userId()); }
   private String role(HttpServletRequest req) { return ((AdminPrincipal) req.getAttribute("principal")).role(); }
 
@@ -39,6 +48,8 @@ public class ActivityAdminController {
     Object quota = body.get("quota");
     if (title == null || title.isBlank() || quota == null || Integer.parseInt(String.valueOf(quota)) <= 0)
       return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "标题和正数名额必填");
+    String coverErr = coverUrlError(str(body, "coverUrl"));
+    if (coverErr != null) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, coverErr);
     String scopeType = str(body, "scopeType");
     if (!"PUBLIC".equals(scopeType) && !"SITE".equals(scopeType))
       return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "创建活动必须先选择是否为站点专属活动（无站点活动或站点专属活动）");
@@ -80,6 +91,9 @@ public class ActivityAdminController {
     if (err != null) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, err);
     String rErr = extra.validateRules(body, cur);
     if (rErr != null) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, rErr);
+    String newCover = str(body, "coverUrl") != null ? str(body, "coverUrl") : (String) cur.get("cover_url");
+    String coverErr = coverUrlError(newCover);
+    if (coverErr != null) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, coverErr);
     store.updateBasic(id,
         str(body,"title") != null ? str(body,"title") : (String) cur.get("title"),
         str(body,"summary") != null ? str(body,"summary") : (String) cur.get("summary"),
