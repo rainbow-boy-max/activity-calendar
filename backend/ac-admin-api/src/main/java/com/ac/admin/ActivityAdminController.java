@@ -62,11 +62,21 @@ public class ActivityAdminController {
     if (body.get("categoryId") != null) {
       String ce = extra.applyCategory(id, body.get("categoryId"), null);
       if (ce != null) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, ce); }
-    boolean defaultForm = !Boolean.FALSE.equals(body.get("defaultForm"));
-    if (defaultForm) {
-      String def = "{\"fields\":[{\"key\":\"name\",\"label\":\"真实姓名\",\"type\":\"text\",\"sensitiveLevel\":\"SENSITIVE\",\"required\":true},{\"key\":\"phone\",\"label\":\"联系手机号\",\"type\":\"phone\",\"sensitiveLevel\":\"SENSITIVE\",\"required\":true}]}";
-      long flid = formLibStore.create("基础报名表单（" + title + "）", def, uid(req));
-      store.bindForm(id, flid); }
+    // 新建活动时可直接选择表单库中已有报名表单绑定；未选择（formTemplateId 为空）则按默认逻辑自动创建基础报名表单
+    Long chosenFormId = null;
+    String ftRaw = str(body, "formTemplateId");
+    if (ftRaw != null && !ftRaw.isBlank() && !"null".equals(ftRaw) && !"__AUTO__".equals(ftRaw)) {
+      try { chosenFormId = Long.parseLong(ftRaw.trim()); } catch (NumberFormatException ex) { db_cleanup(id); return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "所选报名表单 ID 非法"); }
+      Map<String,Object> frow = formLibStore.byId(chosenFormId);
+      if (frow == null) { db_cleanup(id); return ApiResponse.fail(ErrorCode.NOT_FOUND.code, "所选报名表单不存在"); }
+      if (!"REGISTER".equals(String.valueOf(frow.get("kind")))) { db_cleanup(id); return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "只能绑定「报名表单」类型的表单作为活动报名表单"); }
+      store.bindForm(id, chosenFormId);
+    } else {
+      boolean defaultForm = !Boolean.FALSE.equals(body.get("defaultForm"));
+      if (defaultForm) {
+        String def = "{\"fields\":[{\"key\":\"name\",\"label\":\"真实姓名\",\"type\":\"text\",\"sensitiveLevel\":\"SENSITIVE\",\"required\":true},{\"key\":\"phone\",\"label\":\"联系手机号\",\"type\":\"phone\",\"sensitiveLevel\":\"SENSITIVE\",\"required\":true}]}";
+        long flid = formLibStore.create("基础报名表单（" + title + "）", def, uid(req));
+        store.bindForm(id, flid); } }
     extra.applyRules(id, body);
     if (Boolean.TRUE.equals(body.get("voucherEnabled"))) {
       Long vfSel = body.get("voucherFormId") == null || String.valueOf(body.get("voucherFormId")).isBlank() ? null : Long.valueOf(String.valueOf(body.get("voucherFormId")));
@@ -94,6 +104,16 @@ public class ActivityAdminController {
     String newCover = str(body, "coverUrl") != null ? str(body, "coverUrl") : (String) cur.get("cover_url");
     String coverErr = coverUrlError(newCover);
     if (coverErr != null) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, coverErr);
+    Long updateChosenFormId = null; boolean rebindForm = body.containsKey("formTemplateId");
+    if (rebindForm) {
+      String ftRaw = str(body, "formTemplateId");
+      if (ftRaw != null && !ftRaw.isBlank() && !"null".equals(ftRaw) && !"__AUTO__".equals(ftRaw)) {
+        try { updateChosenFormId = Long.parseLong(ftRaw.trim()); } catch (NumberFormatException ex) { return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "所选报名表单 ID 非法"); }
+        Map<String,Object> frow = formLibStore.byId(updateChosenFormId);
+        if (frow == null) return ApiResponse.fail(ErrorCode.NOT_FOUND.code, "所选报名表单不存在");
+        if (!"REGISTER".equals(String.valueOf(frow.get("kind")))) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "只能绑定「报名表单」类型的表单作为活动报名表单");
+      }
+    }
     store.updateBasic(id,
         str(body,"title") != null ? str(body,"title") : (String) cur.get("title"),
         str(body,"summary") != null ? str(body,"summary") : (String) cur.get("summary"),
@@ -109,6 +129,7 @@ public class ActivityAdminController {
     if (body.get("categoryId") != null) {
       String ce = extra.applyCategory(id, body.get("categoryId"), null);
       if (ce != null) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, ce); }
+    if (rebindForm) store.bindForm(id, updateChosenFormId);
     if (body.keySet().stream().anyMatch(k -> k.startsWith("recur") || k.equals("autoNext") || k.startsWith("limit") || k.startsWith("sessionMinutes") || k.startsWith("restMinutes") || k.startsWith("cycleReg") || k.startsWith("regEdit") || k.startsWith("voucherEdit"))) extra.applyRulesMerged(id, body, cur);
     if (body.containsKey("voucherEnabled") || body.containsKey("voucherWindow") || body.containsKey("voucherNeedApproved")) {
       Long vf = body.get("voucherFormId") == null ? null : Long.valueOf(String.valueOf(body.get("voucherFormId")));

@@ -2,23 +2,38 @@ package com.ac.admin;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 @Repository
 public class FormLibStore {
   private final JdbcTemplate db;
+  private final ObjectMapper mapper = new ObjectMapper();
   public FormLibStore(JdbcTemplate db) { this.db = db; }
   private static final String BASE =
       "SELECT f.id, f.name, f.version, f.status, f.kind, f.schema::text AS schema, f.updated_at, f.category_id, " +
       "(SELECT c.name FROM act_category c WHERE c.id = f.category_id) AS category_name, " +
       "COALESCE(jsonb_array_length(f.schema->'fields'), 0) AS field_count, " +
-      "(SELECT count(*) FROM act_activity a WHERE (a.form_template_id = f.id OR a.voucher_form_id = f.id) AND a.deleted = 0) AS used_count " +
+      "(SELECT count(*) FROM act_activity a WHERE (a.form_template_id = f.id OR a.voucher_form_id = f.id) AND a.deleted = 0) AS used_count, " +
+      "COALESCE((SELECT json_agg(json_build_object('id', a.id, 'title', a.title, 'status', a.status, 'deleted', a.deleted) ORDER BY a.updated_at DESC) FROM act_activity a WHERE a.form_template_id = f.id OR a.voucher_form_id = f.id), '[]'::json) AS bound_acts " +
       "FROM form_lib f ";
-  public List<Map<String,Object>> list() { return db.queryForList(BASE + "ORDER BY f.updated_at DESC LIMIT 300"); }
-  public List<Map<String,Object>> list(String kind) { return kind == null || kind.isBlank() ? list() : db.queryForList(BASE + "WHERE f.kind = ? ORDER BY f.updated_at DESC LIMIT 300", kind); }
+  private List<Map<String,Object>> shape(List<Map<String,Object>> rows) {
+    for (Map<String,Object> row : rows) {
+      Object ba = row.get("bound_acts");
+      if (ba == null) { row.put("bound_acts", new java.util.ArrayList<>()); continue; }
+      try {
+        String json = ba instanceof org.postgresql.util.PGobject ? String.valueOf(((org.postgresql.util.PGobject) ba).getValue()) : String.valueOf(ba);
+        row.put("bound_acts", mapper.readValue(json, new TypeReference<List<Map<String,Object>>>() {}));
+      } catch (Exception e) { row.put("bound_acts", new java.util.ArrayList<>()); }
+    }
+    return rows;
+  }
+  public List<Map<String,Object>> list() { return shape(db.queryForList(BASE + "ORDER BY f.updated_at DESC LIMIT 300")); }
+  public List<Map<String,Object>> list(String kind) { return kind == null || kind.isBlank() ? list() : shape(db.queryForList(BASE + "WHERE f.kind = ? ORDER BY f.updated_at DESC LIMIT 300", kind)); }
   public Map<String,Object> byId(long id) {
-    List<Map<String,Object>> rs = db.queryForList(BASE + "WHERE f.id = ?", id);
+    List<Map<String,Object>> rs = shape(db.queryForList(BASE + "WHERE f.id = ?", id));
     return rs.isEmpty() ? null : rs.get(0); }
   public long create(String name, String schemaJson, long editor) { return create(name, schemaJson, editor, "REGISTER"); }
   public long create(String name, String schemaJson, long editor, String kind) { return create(name, schemaJson, editor, kind, null); }

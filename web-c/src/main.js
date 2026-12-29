@@ -86,13 +86,31 @@ const App = {
       if (!token.value) { profile.value = null; return }
       const r = await api("/api/c/account/me")
       if (r.code === 0) { profile.value = r.data; nicknameDraft.value = (r.data && r.data.nickname) || ""; applyProfilePrefill() } else { token.value = ""; localStorage.removeItem("acUserToken"); profile.value = null } }
+    function siteUidOf(p, siteId) {
+      if (!p || !p.sites || !siteId) return ""
+      const hit = p.sites.find((x) => String(x.site_id) === String(siteId))
+      return hit ? String(hit.external_uid || "") : "" }
     function applyProfilePrefill() {
       const p = profile.value
-      if (!p || !p.phoneSelf) return
-      const pf = formFields.value.find((f) => f.type === "phone")
-      if (pf && (!formVals[pf.key] || String(formVals[pf.key]).trim() === "")) formVals[pf.key] = p.phoneSelf }
+      if (!p) return
+      if (p.phoneSelf) {
+        const pf = formFields.value.find((f) => f.type === "phone")
+        if (pf && (!formVals[pf.key] || String(formVals[pf.key]).trim() === "")) formVals[pf.key] = p.phoneSelf
+      }
+      // 站点用户ID 专用字段：自动带入当前登录用户在该站点绑定的用户ID（已有内容不覆盖，用户可手动修改）
+      for (const f of formFields.value) {
+        if (f.type !== "site_uid" || !f.siteId) continue
+        const cur = formVals[f.key]
+        if (cur === undefined || String(cur).trim() === "") { const v = siteUidOf(p, f.siteId); if (v !== "") formVals[f.key] = v }
+      }
+      for (const f of (voucher.value.fields || [])) {
+        if (f.type !== "site_uid" || !f.siteId) continue
+        const cur = vVals[f.key]
+        if (cur === undefined || String(cur).trim() === "") { const v = siteUidOf(p, f.siteId); if (v !== "") vVals[f.key] = v }
+      }
+    }
 
-    function setToken(t, p) { token.value = t; profile.value = p || null; if (p) nicknameDraft.value = p.nickname || ""; if (t) localStorage.setItem("acUserToken", t); else localStorage.removeItem("acUserToken") }
+    function setToken(t, p) { token.value = t; profile.value = p || null; if (p) { nicknameDraft.value = p.nickname || ""; applyProfilePrefill() } if (t) localStorage.setItem("acUserToken", t); else localStorage.removeItem("acUserToken") }
     function logout() { setToken("", null); view.value = "list" }
     function openAuth(tab, backCode) { authTab.value = tab || "login"; backAfterAuth.value = backCode || ""; authErr.value = ""; view.value = "auth"; window.scrollTo(0, 0) }
     function goAccount() { if (!token.value) { openAuth("login"); return } loadProfile(); view.value = "account"; window.scrollTo(0, 0) }
@@ -328,7 +346,7 @@ const App = {
       else { formState.value = "error"; formError.value = f.message || "报名表加载失败" } }
     async function loadVoucherMeta(code) {
       const r = await api("/api/c/activities/" + code + "/voucher-form", "GET", null, false)
-      if (r.code === 0) voucher.value = r.data || { enabled: false, fields: [] } }
+      if (r.code === 0) { voucher.value = r.data || { enabled: false, fields: [] }; applyProfilePrefill() } }
     async function unlockMemberDocs(saveCred = true) {
       docErr.value = ""
       const r = await api("/api/c/activities/" + current.value.code + "/member-docs", "POST", { retrieveCode: docRCode.value.trim(), phoneTail4: docTail4.value.trim() }, false)
@@ -422,7 +440,8 @@ const App = {
       if (f.type === "select") return e("select", { value: v, onChange: (ev) => set(ev.target.value) }, e("option", { value: "" }, "请选择"), (f.options || []).map((o) => e("option", { value: o }, o)))
       if (f.type === "radio" || f.type === "checkbox") return e("div", { class: "radios" }, (f.options || []).map((o) => e("span", { class: "ropt" + (v === o ? " on" : ""), onClick: () => set(o) }, o)))
       const t = f.type === "number" ? "number" : f.type === "date" ? "date" : f.type === "time" ? "time" : f.type === "phone" ? "tel" : "text"
-      return e("input", { type: t, value: v, onInput: (ev) => set(ev.target.value), placeholder: f.placeholder || ("请输入" + f.label) }) }
+      const ph = f.placeholder || (f.type === "site_uid" ? ("自动带入" + (f.siteName || "站点") + "用户ID，可手动修改") : ("请输入" + f.label))
+      return e("input", { type: t, value: v, onInput: (ev) => set(ev.target.value), placeholder: ph }) }
 
     function mediaRuleOf(f) {
       const defExts = f.type === "image" ? ["jpg","jpeg","png","webp","gif"] : f.type === "video" ? ["mp4","mov","m4v","webm"] : ["pdf","doc","docx","xls","xlsx","ppt","pptx","zip","rar","txt"]
@@ -624,7 +643,7 @@ const App = {
       authTab, loginMode, regMode, loginIdf, loginPw, regPhone, regEmail, regPw, regRows, authErr, authBusy, nsSiteId, nsUid, nsGuide,
       elig, memberDocCount, unlockedDocs, docOpenId, docRCode, docTail4, docErr, voucher, vEdit, vCred, vStatus, vNote, vErr, vMsg, vUploading,
       vQueryCode, vQueryTail, myMatchedActs, filtered, cdOf, fmt, fieldControl, voucherFieldControl, openAuth, goAccount, logout,
-      doLogin, doLoginByCode, addRegRow, delRegRow, doRegister, nicknameDraft, profileBusy, nickMsg, nickErr, bindPhoneVal, bindPhonePw, bindEmailVal, bindEmailPw, bindBusy, bindMsg, bindErr, copyUserId, updateNickname, bindContact, addMySite, openDetail, goList, goQuery, unlockMemberDocs, loadVoucherView,
+      doLogin, doLoginByCode, addRegRow, delRegRow, doRegister, siteUidOf, nicknameDraft, profileBusy, nickMsg, nickErr, bindPhoneVal, bindPhonePw, bindEmailVal, bindEmailPw, bindBusy, bindMsg, bindErr, copyUserId, updateNickname, bindContact, addMySite, openDetail, goList, goQuery, unlockMemberDocs, loadVoucherView,
       submitReg, submitVoucher, copyCode, doQuery, startEdit, saveEdit, cancelReg,
       onConsentScroll, openConsentModal, onConsentBoxChange, onPolicyBoxChange, fillStrongPw, agreeConsent, regPw2, agreeUser, agreePrivacy, userRead, privacyRead, consentTopic, policies, catChildren, myRegs, myLoading, myMsg, editMineId, editMineVals, loadMyRegs, goMyRegs, activeRegForCode, toggleEditMine, saveEditMine, cancelMineByUser, verifyCfg, loginCode, regCode, regCodeChannel, resetIdf, resetCode, resetPw, cdKey, cdLeft, mockHint, authOk, sendVerifyCode, doResetPassword, oldPw, chgPw, chgPw2, chgMsg, chgErr, chgBusy, changeMyPassword, fillStrongChgPw, posterOpen, posterBusy, posterErr, posterUrl, posterTip, openPoster, sharePosterNow, downloadPosterNow, copyShareLink, closePoster, extDocOpen, extDocUrl, extDocTitle, extDocPlatform, extDocMode, extDocRead, extDocBusy, extDocErr, extDocEmbedKey, openExtDoc, closeExtDoc, switchExtDoc }
   },
@@ -749,6 +768,7 @@ function renderVoucherPanel(vm) {
       vm.vStatus === "REJECTED" ? e("div", { class: "retry-box", style: "margin-bottom:12px" }, "驳回原因：" + (vm.vNote || "材料不符合要求") + "（请修改后重新提交）") : null,
       !blocked ? vm.voucher.fields.map((f) => e("div", { class: "fitem", key: f.key }, [
         e("label", {}, f.label, f.required ? e("span", { class: "req" }, "*") : null), vm.voucherFieldControl(f),
+        f.type === "site_uid" ? e("div", { class: "site-uid-hint", style: "font-size:12px;color:" + (vm.siteUidOf(vm.profile, f.siteId) ? "#15803D" : "#B45309") + ";margin-top:5px;line-height:1.6" }, vm.siteUidOf(vm.profile, f.siteId) ? ("✓ 已自动带入您账号绑定的「" + (f.siteName || "对应站点") + "」用户ID（" + vm.siteUidOf(vm.profile, f.siteId) + "），如有误可直接修改") : ("未在账号中找到已绑定的「" + (f.siteName || "对应站点") + "」用户ID，请手动填写（可到个人中心绑定该站点）")) : null,
       ])) : (vm.vStatus === "APPROVED" && approvedLocked ? e("p", { style: "color:#16A34A" }, "凭证已审核通过并锁定。") : null),
       vm.vErr ? e("div", { class: "err", style: "margin-bottom:10px" }, vm.vErr) : null,
       vm.vMsg ? e("div", { class: "ok-mini", style: "margin-bottom:10px" }, "✓ " + vm.vMsg) : null,
@@ -839,6 +859,7 @@ function renderCDetail(vm) {
       e("label", {}, f.label, f.required ? e("span", { class: "req" }, "*") : null, ((f.sensitiveLevel && f.sensitiveLevel !== "GENERAL") || f.type === "phone") ? e("span", { class: "lock" }, "🔒 加密保护") : null),
       vm.fieldControl(f, vm.formVals),
         f.type === "phone" && vm.profile && vm.profile.phoneSelf ? e("div", { class: "phone-prefill-hint", style: "font-size:12px;color:#15803D;margin-top:5px" }, "✓ 已自动填入您账号绑定的手机号，如本次联系号码不同可修改") : null,
+        f.type === "site_uid" ? e("div", { class: "site-uid-hint", style: "font-size:12px;color:" + (vm.siteUidOf(vm.profile, f.siteId) ? "#15803D" : "#B45309") + ";margin-top:5px;line-height:1.6" }, vm.siteUidOf(vm.profile, f.siteId) ? ("✓ 已自动带入您账号绑定的「" + (f.siteName || "对应站点") + "」用户ID（" + vm.siteUidOf(vm.profile, f.siteId) + "），如有误可直接修改") : ("未在账号中找到已绑定的「" + (f.siteName || "对应站点") + "」用户ID，请手动填写（可到个人中心绑定该站点）")) : null,
     ]))
     const regClosedNow = !!c.regClosed, regNotStartedNow = !!c.regNotStarted
     const canSubmit = vm.formFields.length > 0 && vm.formState === "ok" && !siteIneligible && !regClosedNow && !regNotStartedNow

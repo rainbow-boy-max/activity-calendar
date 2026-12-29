@@ -32,6 +32,12 @@ public class FormSchemaValidatorTest {
     assertTrue(v.validate(s).stream().anyMatch(e -> e.contains("SENSITIVE"))); }
   @Test void nameFieldCannotBeGeneral() { assertFalse(v.validate("{\"fields\":[{\"key\":\"name\",\"label\":\"姓名\",\"type\":\"text\"}]}").isEmpty()); }
   @Test void nameKeyCannotBeGeneral() { assertFalse(v.validate("{\"fields\":[{\"key\":\"name\",\"label\":\"n\",\"type\":\"text\"}]}").isEmpty()); }
-  @Test void badKeyRejected() {
+  @Test void siteUidRequiresSiteId() {
+    String s = "{\"fields\":[{\"key\":\"site_uid_x\",\"label\":\"Freeshare站点用户ID\",\"type\":\"site_uid\"}]}";
+    assertTrue(v.validate(s).stream().anyMatch(e -> e.contains("siteId"))); }
+  @Test void siteUidWithSiteIdPasses() {
+    String s = "{\"fields\":[{\"key\":\"site_uid_900001\",\"label\":\"Freeshare站点用户ID\",\"type\":\"site_uid\",\"siteId\":\"900001\",\"siteName\":\"Freeshare 站点\",\"sensitiveLevel\":\"GENERAL\"}]}";
+    assertTrue(v.validate(s).isEmpty(), String.join("; ", v.validate(s))); }
+    @Test void badKeyRejected() {
     assertFalse(v.validate("{\"fields\":[{\"key\":\"Bad-Key\",\"label\":\"A\",\"type\":\"text\",\"required\":true}]}").isEmpty()); }
 }

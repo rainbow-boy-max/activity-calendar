@@ -230,6 +230,9 @@ async function api(path, method = "GET", body = null, extraHeaders = {}) {
     return { status: r.status, json: j }
   } catch (x) { return { status: 0, json: { code: -1, message: "网络连接失败，请稍后重试" } } }
 }
+const ACT_STATUS_LABEL = { DRAFT: "草稿", PENDING: "待审核", PUBLISHED: "已发布", UNPUBLISHED: "已下线", ENDED: "已结束", ARCHIVED: "已归档" }
+function actStatusLabel(st, deleted) { return deleted ? "已删除" : (ACT_STATUS_LABEL[st] || st || "未知状态") }
+function parseBoundActs(f) { try { const v = f && f.bound_acts; const a = typeof v === "string" ? JSON.parse(v) : v; return Array.isArray(a) ? a : [] } catch (e) { return [] } }
 const FIELD_PRESETS = [
   { type: "text", label: "单行文本", icon: "T" }, { type: "textarea", label: "多行文本", icon: "¶" },
   { type: "number", label: "数字", icon: "#" }, { type: "radio", label: "单选框", icon: "◉" },
@@ -253,6 +256,12 @@ function newField(preset, idx) {
   if (type === "image") { f.maxCount = 1; f.minCount = 0; f.acceptExts = ["jpg", "jpeg", "png", "webp", "gif"]; f.maxSizeMB = 10 }
   if (type === "video") { f.maxCount = 1; f.minCount = 0; f.acceptExts = ["mp4", "mov"]; f.maxSizeMB = 20 }
   if (type === "file") { f.maxCount = 1; f.minCount = 0; f.acceptExts = ["pdf", "doc", "docx", "xls", "xlsx", "zip"]; f.maxSizeMB = 10 }
+  if (type === "site_uid") {
+    f.siteId = String(preset.siteId || ""); f.siteName = preset.siteName || ""
+    f.key = "site_uid_" + f.siteId.slice(-6) + "_" + Math.random().toString(36).slice(2, 5)
+    f.sensitiveLevel = "GENERAL"
+    f.placeholder = "自动带入账号绑定的" + (f.siteName || "站点") + "用户ID，可手动修改"
+  }
   return f
 }
 const MEDIA_EXT_POOLS = {
@@ -266,6 +275,7 @@ function mediaExtsOf(f) {
 }
 function fieldInputPreview(f) {
   const p = { class: "inp", disabled: true, placeholder: f.placeholder || ("请输入" + f.label) }
+  if (f.type === "site_uid") return e("input", { class: "inp", disabled: true, placeholder: "自动带入账号绑定的「" + (f.siteName || "对应站点") + "」用户ID（可手动修改）" })
   if (f.type === "image" || f.type === "video" || f.type === "file") { const mx = f.maxCount || 1, mb = f.maxSizeMB || (f.type === "video" ? 20 : 10), exts = mediaExtsOf(f); return e("div", { class: "upload-box", style: "padding:12px;font-size:12px;color:#5A5F6B;line-height:1.6" }, ["用户在此上传" + f.label, e("div", { style: "color:#8A90A0" }, "最多 " + mx + " 个 · 单个≤" + mb + "MB · " + exts.join("/"))]) }
   if (f.type === "textarea") return e("textarea", { class: "inp", rows: 2, disabled: true, placeholder: "多行文本输入…" })
   if (f.type === "select") return e("select", { class: "inp", disabled: true }, (f.options || []).map((o) => e("option", {}, o)))
@@ -277,6 +287,8 @@ const FormDesigner = {
   setup(props, { emit }) {
     const fields = ref([]), selected = ref(0), previewMode = ref(false), saving = ref(false), loading = ref(false), msg = ref(""), categoryId = ref("")
     const formName = ref(""), usedCount = ref(0), formVersion = ref(1), loadedFor = ref(null), mobileTab = ref("canvas")
+    const siteList = ref([]), boundActs = ref([])
+    async function loadFieldSites() { try { const r = await api("/api/b/sites", "GET"); if (r.json && r.json.code === 0) siteList.value = r.json.data || [] } catch (e) {} }
     async function load() {
       if (props.mode === "regform") {
         loading.value = true; msg.value = ""
@@ -301,6 +313,7 @@ const FormDesigner = {
           formName.value = d.name || ""
           categoryId.value = d.category_id ? String(d.category_id) : ""
           usedCount.value = Number(d.used_count || 0)
+          boundActs.value = parseBoundActs(d)
           formVersion.value = d.version || 1
           const s = typeof d.schema === "string" ? JSON.parse(d.schema) : d.schema
           fields.value = ((s && s.fields) || []).map((f) => ({ ...f }))
@@ -351,9 +364,9 @@ const FormDesigner = {
       } else msg.value = (r.json && r.json.message) || "保存失败"
     }
     watch(() => props.targetId, () => { if (props.targetId && String(props.targetId) !== loadedFor.value) load() })
-    onMounted(load)
+    onMounted(() => { load(); loadFieldSites() })
     const dragFieldIndex = ref(null), dragOverIdx = ref(-1)
-    return { fields, selected, previewMode, saving, loading, msg, formName, categoryId, usedCount, formVersion, mobileTab, load, resetBase, addByPreset, move, dup, del, save, dragFieldIndex, dragOverIdx }
+    return { fields, selected, previewMode, saving, loading, msg, formName, categoryId, usedCount, formVersion, mobileTab, load, resetBase, addByPreset, move, dup, del, save, dragFieldIndex, dragOverIdx, siteList, boundActs }
   },
   render() {
     const vm = this, sel = vm.fields[vm.selected]
@@ -365,6 +378,7 @@ const FormDesigner = {
         isReg ? e("b", { style: "font-size:15px" }, vm.formName) : e("input", { class: "inp fname-inp", value: vm.formName, onInput: (ev) => vm.formName = ev.target.value, placeholder: "表单名称" }),
         e("span", { class: "tag lock" }, isReg ? "注册附加字段 · v" + vm.formVersion : "已被 " + vm.usedCount + " 个活动绑定 · v" + vm.formVersion)),
       e("p", { class: "fd-sub" }, "修改保存后，所有绑定此表单的活动将立即同步使用最新字段（1 个表单可被多个活动共享）。"),
+      !isReg ? e("p", { class: "fd-bound-acts", style: "font-size:12.5px;color:#5A5F6B;margin:2px 0 0;line-height:1.7" }, (vm.boundActs && vm.boundActs.length) ? ("关联活动：" + vm.boundActs.map((a) => a.title + "（" + actStatusLabel(a.status, a.deleted) + "）").join("、")) : "关联活动：暂未被任何活动绑定") : null,
       vm.msg ? e("div", { class: "err-msg" }, vm.msg) : null,
       !isReg ? e("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px" }, [
         e("span", { style: "font-size:12.5px;color:#6B7280" }, "表单分类："),
@@ -383,9 +397,11 @@ const FormDesigner = {
       e("h3", { style: "margin-top:0" }, vm.formName + " · 实时预览"),
       vm.fields.map((f) => e("div", { class: "fld" },
         e("label", { class: "lbl", style: "margin-top:0" }, f.label, f.required ? " *" : ""), fieldInputPreview(f)))))
+    const sitePresets = !isReg ? (vm.siteList || []).filter((x) => Number(x.status || 1) === 1).map((x) => ({ type: "site_uid", label: String(x.name || "站点").replace(/\s+/g, "") + "用户ID（自动带入）", presetLabel: String(x.name || "站点").replace(/\s+/g, "") + "用户ID", icon: "ID", siteId: String(x.id), siteName: x.name || "站点" })) : []
+    const paletteItems = FIELD_PRESETS.concat(sitePresets)
     const paletteInner = e("div", { class: "panel", style: "padding:16px" },
       e("div", { style: "font-weight:600;margin-bottom:10px;font-size:13px" }, "字段组件库（点击或拖入）"),
-      FIELD_PRESETS.map((p) => e("div", { class: "palette-item", draggable: "true",
+      paletteItems.map((p) => e("div", { class: "palette-item" + (p.type === "site_uid" ? " site-uid-preset" : ""), draggable: "true", "data-site-id": p.siteId || "",
         onDragstart: (ev) => { ev.dataTransfer.setData("text/preset", JSON.stringify(p)); ev.dataTransfer.effectAllowed = "copy" },
         onClick: () => vm.addByPreset(p) }, e("span", {}, p.label), e("b", { style: "color:#8A90A0" }, "+"))))
     const palette = e("div", { class: "d-wrap" + (vm.mobileTab !== "palette" ? " m-hide" : "") }, paletteInner)
@@ -447,6 +463,10 @@ const FormDesigner = {
         sel.type === "radio" || sel.type === "select" || sel.type === "checkbox" ? e("div", {},
           e("label", { class: "lbl" }, "选项列表（每行一项）"),
           e("textarea", { class: "inp", rows: 4, value: (sel.options || []).join("\n"), onInput: (ev) => setF("options", ev.target.value.split("\n").map((x) => x.trim()).filter(Boolean)) })) : null,
+        sel.type === "site_uid" ? e("div", { class: "site-uid-prop", style: "background:#F0F7FF;border:1px solid #D6E4FF;border-radius:10px;padding:10px;margin:8px 0;font-size:12.5px;color:#1E40AF;line-height:1.7" }, [
+          e("b", {}, "站点用户ID专用字段"), e("div", {}, "站点：" + (sel.siteName || sel.siteId || "—")),
+          e("div", {}, "C 端会自动识别当前登录用户在该站点绑定的用户ID 并填入，用户可手动修改后提交。"),
+        ]) : null,
         e("label", { class: "lbl" }, "数据敏感级"),
         lockedLevel ? e("div", { class: "tag lock", style: "display:block;padding:8px 10px" }, "🔒 敏感信息，强制 SM4 加密存储") :
           e("select", { class: "inp", value: sel.sensitiveLevel || "GENERAL", onChange: (ev) => setF("sensitiveLevel", ev.target.value) }, e("option", { value: "GENERAL" }, "普通信息"), e("option", { value: "SENSITIVE" }, "敏感信息（SM4 加密）")))
@@ -538,17 +558,23 @@ const App = {
     }
     // ---------- 业务数据 ----------
     const activities = ref([]), regs = ref([]), exportsList = ref([]), auditLogs = ref([]), ossCfg = reactive({ provider: "LOCAL", endpoint: "", bucket: "", region: "", publicUrl: "", accessKey: "", secretKey: "", enabled: false, hasSecretKey: false })
-    const actFilter = ref("ALL"), actSearch = ref(""), regFilter = ref("ALL"), regActId = ref("")
+    const actFilter = ref("ALL"), actSearch = ref(""), regFilter = ref("ALL"), regActId = ref(""), regShowDeleted = ref(false)
     const editingAct = ref(null), savingAct = ref(""), actMsg = ref("")
     const ossTesting = ref(false), ossTestResult = ref(""), ossTestOk = ref(true)
     const uploadCoverBusy = ref(false), expForm = reactive({ activityId: "", plaintext: false, reason: "" })
-    const formLibs = ref([]), editingFormId = ref(""), drawerOpen = ref(false), actCatFilter = ref("ALL")
+    const formLibs = ref([]), editingFormId = ref(""), drawerOpen = ref(false), actCatFilter = ref("ALL"), formActFilter = ref("ALL")
     const bindAct = ref(null), bindFormId = ref(""), categories = ref([]), catNew = ref(""), catParentId = ref("")
     const catModalOpen = ref(false), catScope = ref("ACTIVITY"), docCats = ref([]), formCats = ref([]), formCatFilter = ref("ALL"), docCatFilter = ref("ALL"), docSearch = ref(""), docEditFilterCat = ref("ALL"), docQuickTitle = ref(""), docQuickCat = ref(""), inlineDoc = ref(null), docBindModal = ref(null), docBindActIds = ref([])
     const sites = ref([]), siteEditing = ref(null), cusers = ref([]), docLibs = ref([]), docDraft = ref(null)
     const userTab = ref("list"), vouchers = ref([]), vFilterStatus = ref("ALL"), vFilterAct = ref(""), editingFormBack = ref("")
     async function loadActivities() { const r = await api("/api/b/activities", "GET"); if (r.json.code === 0) activities.value = r.json.data }
     async function loadFormLibs() { const r = await api("/api/b/form-lib", "GET"); if (r.json.code === 0) formLibs.value = r.json.data || [] }
+    function formActOptions() {
+      const map = new Map()
+      for (const f of formLibs.value || []) for (const a of parseBoundActs(f)) if (a && a.id != null) map.set(String(a.id), a)
+      const arr = Array.from(map.values()).sort((a, b) => (a.deleted ? 1 : 0) - (b.deleted ? 1 : 0) || String(a.title || "").localeCompare(String(b.title || "")))
+      return [{ value: "ALL", label: "全部活动" }, { value: "NONE", label: "未关联活动" }].concat(arr.map((a) => ({ value: String(a.id), label: (a.title || "未命名活动") + "（" + actStatusLabel(a.status, a.deleted) + "）" })))
+    }
     async function loadCategories() { const r = await api("/api/b/categories?scope=ACTIVITY", "GET"); if (r.json.code === 0) categories.value = r.json.data || [] }
     const regSel = ref([]), voucherSel = ref([]), mediaPreview = ref(null), bulkBusy = ref("")
     function toggleRegSel(id) { const s = String(id); regSel.value = regSel.value.includes(s) ? regSel.value.filter((x) => x !== s) : regSel.value.concat([s]) }
@@ -577,7 +603,12 @@ const App = {
       else toast(r.json.message || "批量审核失败") }
     function openMediaPreview(url, type, label) { mediaPreview.value = { url: url, type: type || "file", label: label || "材料预览" } }
     function closeMediaPreview() { mediaPreview.value = null }
-    async function loadRegs() { const r = await api("/api/b/registrations" + (regActId.value ? "?activityId=" + regActId.value : ""), "GET"); if (r.json.code === 0) { regs.value = r.json.data; regSel.value = [] } }
+    async function loadRegs() {
+      const qs = []
+      if (regActId.value) qs.push("activityId=" + encodeURIComponent(regActId.value))
+      if (regShowDeleted.value) qs.push("includeDeleted=true")
+      const r = await api("/api/b/registrations" + (qs.length ? "?" + qs.join("&") : ""), "GET")
+      if (r.json.code === 0) { regs.value = r.json.data || []; regSel.value = [] } }
     async function loadExports() { const r = await api("/api/b/registrations/export", "GET"); if (r.json.code === 0) exportsList.value = r.json.data }
     const auditQuery = ref(""), auditMsg = ref("")
     async function loadAudit() {
@@ -597,7 +628,7 @@ const App = {
     function switchMenu(m) {
       menu.value = m; drawerOpen.value = false
       if (m !== "formDesign") editingFormId.value = ""
-      if (m === "registrations") loadRegs()
+      if (m === "registrations") loadActivities().then(() => { if (regActId.value && !activities.value.some((a) => String(a.id) === String(regActId.value))) regActId.value = ""; return loadRegs() })
       if (m === "exports") loadExports()
       if (m === "audit") loadAudit()
       if (m === "activities") loadActivities()
@@ -639,7 +670,7 @@ const App = {
       if (a.limitEnabled) { const lm = Number(a.limitMax); if (!(lm >= 1 && lm <= 1000)) { actMsg.value = "参与次数上限需为 1-1000 的整数"; savingAct.value = ""; return } }
       if (!(Number(a.regEditMax) >= 1 && Number(a.regEditMax) <= 20)) { actMsg.value = "报名信息最多可修改次数需为 1-20 的整数"; savingAct.value = ""; return }
       if (!(Number(a.voucherEditMax) >= 1 && Number(a.voucherEditMax) <= 20)) { actMsg.value = "凭证最多可修改次数需为 1-20 的整数"; savingAct.value = ""; return }
-      const payload = { title: a.title, summary: a.summary, categoryId: a.categoryId || null, category: a.category || "其他", scopeType: a.scopeType, siteIds: a.siteIds || [], voucherEnabled: !!a.voucherEnabled, voucherFormId: a.voucherFormId || null, voucherWindow: a.voucherWindow || "AFTER_REG", voucherNeedApproved: !!a.voucherNeedApproved, coverUrl: a.coverUrl, location: a.location, contentHtml: a.contentHtml, quota: Number(a.quota) || 1, startAt: fromLocalInput(a.startAt), endAt: fromLocalInput(a.endAt), regStartAt: fromLocalInput(a.regStartAt), regEndAt: fromLocalInput(a.regEndAt), recurEnabled: !!a.recurEnabled, cycleRegMode: a.recurEnabled ? (a.cycleRegMode || "UNIFIED") : "UNIFIED", sessionMinutes: sessMin || 60, restMinutes: restMin, autoNext: a.autoNext !== false, regEditEnabled: a.regEditEnabled !== false, regEditMax: Number(a.regEditMax) || 1, voucherEditEnabled: a.voucherEditEnabled !== false, voucherEditMax: Number(a.voucherEditMax) || 1, recurUntil: null, limitEnabled: !!a.limitEnabled, limitMax: Number(a.limitMax) || 1, limitScope: a.limitScope || "CYCLE" }
+      const payload = { title: a.title, summary: a.summary, categoryId: a.categoryId || null, category: a.category || "其他", scopeType: a.scopeType, siteIds: a.siteIds || [], voucherEnabled: !!a.voucherEnabled, voucherFormId: a.voucherFormId || null, formTemplateId: a.form_template_id || null, voucherWindow: a.voucherWindow || "AFTER_REG", voucherNeedApproved: !!a.voucherNeedApproved, coverUrl: a.coverUrl, location: a.location, contentHtml: a.contentHtml, quota: Number(a.quota) || 1, startAt: fromLocalInput(a.startAt), endAt: fromLocalInput(a.endAt), regStartAt: fromLocalInput(a.regStartAt), regEndAt: fromLocalInput(a.regEndAt), recurEnabled: !!a.recurEnabled, cycleRegMode: a.recurEnabled ? (a.cycleRegMode || "UNIFIED") : "UNIFIED", sessionMinutes: sessMin || 60, restMinutes: restMin, autoNext: a.autoNext !== false, regEditEnabled: a.regEditEnabled !== false, regEditMax: Number(a.regEditMax) || 1, voucherEditEnabled: a.voucherEditEnabled !== false, voucherEditMax: Number(a.voucherEditMax) || 1, recurUntil: null, limitEnabled: !!a.limitEnabled, limitMax: Number(a.limitMax) || 1, limitScope: a.limitScope || "CYCLE" }
       const r = a.id ? await api("/api/b/activities/" + a.id, "PUT", payload) : await api("/api/b/activities", "POST", payload)
       if (r.json.code !== 0) { actMsg.value = r.json.message || "保存失败"; savingAct.value = ""; return }
       const saved = r.json.data
@@ -816,7 +847,7 @@ const App = {
     const revealForm = reactive({ password: "", reason: "" }), revealResult = ref(null)
     function openReveal(rg) { modal.value = "reveal"; modalData.value = rg; revealForm.password = ""; revealForm.reason = ""; revealResult.value = null }
     async function submitReveal() {
-      const r = await api("/api/b/registrations/" + modalData.value.id + "/reveal?fieldKeys=phone,name&password=" + encodeURIComponent(revealForm.password) + "&reason=" + encodeURIComponent(revealForm.reason), "GET")
+      const r = await api("/api/b/registrations/" + modalData.value.id + "/reveal?fieldKeys=all&password=" + encodeURIComponent(revealForm.password) + "&reason=" + encodeURIComponent(revealForm.reason), "GET")
       if (r.json.code === 0) revealResult.value = r.json.data; else toast(r.json.message || "查看被拒绝")
     }
     async function applyExport() {
@@ -897,9 +928,9 @@ const App = {
     onMounted(() => { if (token.value) fetchMe() })
     return { authed, step, username, password, otp, oldPw, newPw, mustChange, mfaSecret, mfaUri, qrSvg, busy, authMsg, me, menu, toastMsg, modal, toast,
       doLogin, doMfa, doChangePw, doActivateMfa, doLogout, startEnrollFlow, switchMenu, activities, filteredActs, actFilter, actCatFilter, categories, catNew, addCategory, actSearch, actMsg, savingAct, editingAct,
-      newActivity, editActivity, saveActivity, goFormDesign, transitionAct, regs, filteredRegs, regFilter, regActId, loadRegs, reviewReg, openReveal, modalData, revealForm, revealResult, submitReveal,
+      newActivity, editActivity, saveActivity, goFormDesign, transitionAct, regs, filteredRegs, regFilter, regActId, regShowDeleted, loadRegs, reviewReg, openReveal, modalData, revealForm, revealResult, submitReveal,
       formLibs, editingFormId, drawerOpen, bindAct, bindFormId, openBindForm, saveBindForm, bindCurrentEditorForm, createFormLib, editFormLib, copyFormLib, delFormLib, loadFormLibs, catModalOpen, catParentId, catOptionsIndented, catSorted, catDescIds, quickAddChild, renameCategoryNode, moveCategoryToRoot, delCategoryNode, sites, siteEditing, startSiteNew, startSiteEdit, saveSiteForm, delSite, cusers, loadCusers, loadSites, toggleCuser, userTab, docLibs, docDraft, newDoc, editDoc, saveDoc, delDoc, vouchers, filteredVouchers, vFilterStatus, vFilterAct, loadVouchers, reviewVoucher, toggleSiteId, toggleDocSel, editVoucherForm, editingFormBack,
-      exportsList, expForm, applyExport, approveExport, downloadExport, ossCfg, ossTesting, ossTestResult, ossTestOk, saveOss, testOss, uploadCoverBusy, auditLogs, stats, loadActivities, loadCategories, loadExports, loadAudit, authCfg, authCfgForm, authCfgSaving, loadAuthCfg, saveAuthCfg, msgTab, msgCfg, msgTestEmail, msgTestPhone, msgTestTplCode, msgTestResult, msgTestOk, msgSaving, msgTpls, msgTplScene, loadMsgCfg, saveMsgCfg, testSmtp, testSms, loadMsgTpls, tplOf, saveMsgTpl, docCats, catScope, catOptionsModal, catRowsModal, docCatOptions, docCatDescIds, docCatFilter, docSearch, docEditFilterCat, filteredDocLibs, actDocOptionsForFilter, docQuickTitle, docQuickCat, inlineDoc, openInlineDoc, saveInlineDoc, docBindModal, docBindActIds, openDocBindActivities, saveDocBindActivities, copyDoc, quickCreateAndBindDoc, loadDocCats, deleteAct, auditQuery, auditMsg, createEditorVoucherForm, policyList, policyDraft, policySaving, loadPolicies, editPolicy, savePolicy, formCats, formCatFilter, loadFormCats, formCatOptions, formCatDescIds, setFormCategory, regSel, voucherSel, mediaPreview, bulkBusy, toggleRegSel, toggleAllRegs, bulkReviewRegs, toggleVoucherSel, toggleAllVouchers, bulkReviewVouchers, openMediaPreview, closeMediaPreview }
+      exportsList, expForm, applyExport, approveExport, downloadExport, ossCfg, ossTesting, ossTestResult, ossTestOk, saveOss, testOss, uploadCoverBusy, auditLogs, stats, loadActivities, loadCategories, loadExports, loadAudit, authCfg, authCfgForm, authCfgSaving, loadAuthCfg, saveAuthCfg, msgTab, msgCfg, msgTestEmail, msgTestPhone, msgTestTplCode, msgTestResult, msgTestOk, msgSaving, msgTpls, msgTplScene, loadMsgCfg, saveMsgCfg, testSmtp, testSms, loadMsgTpls, tplOf, saveMsgTpl, docCats, catScope, catOptionsModal, catRowsModal, docCatOptions, docCatDescIds, docCatFilter, docSearch, docEditFilterCat, filteredDocLibs, actDocOptionsForFilter, docQuickTitle, docQuickCat, inlineDoc, openInlineDoc, saveInlineDoc, docBindModal, docBindActIds, openDocBindActivities, saveDocBindActivities, copyDoc, quickCreateAndBindDoc, loadDocCats, deleteAct, auditQuery, auditMsg, createEditorVoucherForm, policyList, policyDraft, policySaving, loadPolicies, editPolicy, savePolicy, formCats, formCatFilter, formActFilter, loadFormCats, formCatOptions, formActOptions, formCatDescIds, setFormCategory, regSel, voucherSel, mediaPreview, bulkBusy, toggleRegSel, toggleAllRegs, bulkReviewRegs, toggleVoucherSel, toggleAllVouchers, bulkReviewVouchers, openMediaPreview, closeMediaPreview }
   },
   render() { if (this.bootChecking) return e("div", { class: "auth-bg" }, e("div", { class: "auth-card", style: "text-align:center;padding:44px" }, "正在恢复登录状态…")); return this.authed ? renderShell(this) : renderAuth(this) }
 }
@@ -1319,13 +1350,20 @@ function renderActivityEdit(vm) {
       e("button", { class: "btn sm line doc-inline-edit", onClick: () => vm.openInlineDoc(d) }, "编辑正文"),
     ])) : e("div", { style: "font-size:12.5px;color:#8A90A0;padding:6px 0" }, "该分类下暂无文档，可用上方就地新建。"),
   ])
-  const formOpts = [e("option", { value: "" }, "不绑定（暂不开放报名）")].concat(
-    vm.formLibs.filter((f) => (f.kind || "REGISTER") === "REGISTER").map((f) => e("option", { value: String(f.id), key: f.id }, f.name + "（被 " + Number(f.used_count || 0) + " 活动使用）")))
-  const formCard = e("div", { class: "panel" },
+  const formOpts = [e("option", { value: "" }, a.id ? "不绑定（暂不开放报名）" : "自动创建基础报名表单（默认）")].concat(
+    vm.formLibs.filter((f) => (f.kind || "REGISTER") === "REGISTER").map((f) => e("option", { value: String(f.id), key: f.id }, f.name + "（" + Number(f.field_count || 0) + " 个字段 · 被 " + Number(f.used_count || 0) + " 活动使用）")))
+  const formCard = e("div", { class: "panel act-form-card" },
     e("div", { class: "panel-h" }, e("h3", {}, "绑定的报名表单"),
-      e("button", { class: "btn sm ghost", disabled: !a.form_template_id, onClick: () => vm.editFormLib(a.form_template_id) }, a.form_template_id ? "编辑字段 →" : "未绑定")),
-    e("p", { style: "font-size:13px;color:#5A5F6B;margin:0 0 10px" }, a.id ? ("当前表单：" + (a.form_name || "未命名") + " · " + Number(a.field_count || 0) + " 个字段") : "保存活动后将自动创建并绑定基础表单。"),
-    a.id ? e("select", { class: "inp", value: a.form_template_id || "", onChange: (ev) => vm.bindCurrentEditorForm(ev.target.value) }, formOpts) : null)
+      e("button", { class: "btn sm ghost", disabled: !a.form_template_id, onClick: () => vm.editFormLib(a.form_template_id) }, a.form_template_id ? "编辑字段 →" : (a.id ? "未绑定" : "尚未选择"))),
+    e("p", { style: "font-size:13px;color:#5A5F6B;margin:0 0 10px;line-height:1.7" }, a.id ? ("当前表单：" + (a.form_name || "未命名") + " · " + Number(a.field_count || 0) + " 个字段") : (a.form_template_id ? ("已选表单：" + (a.form_name || "未命名") + " · " + Number(a.field_count || 0) + " 个字段；保存活动后绑定该表单") : "可从表单库中手动选择已有报名表单进行绑定；不选择则保存时自动创建并绑定基础报名表单。")),
+    e("select", { class: "inp act-form-sel", value: a.form_template_id || "", onChange: (ev) => {
+      const fid = ev.target.value
+      if (a.id) { vm.bindCurrentEditorForm(fid); return }
+      a.form_template_id = fid || null
+      const f = (vm.formLibs || []).find((x) => String(x.id) === String(fid))
+      a.form_name = f ? f.name : ""; a.field_count = f ? Number(f.field_count || 0) : 0
+    } }, formOpts),
+    e("div", { style: "font-size:12px;color:#8A90A0;margin-top:6px;line-height:1.6" }, a.id ? "更换后立即生效；同一表单可被多个活动共用，需要独立字段请先在表单库复制一份。" : "同一个表单可被多个活动共用；需要独立字段时可先保存活动，再到「表单库管理」复制表单。"))
   const ruleCard = e("div", { class: "panel" }, [
     e("h3", { style: "margin-top:0" }, "周期活动与参与次数限制"),
     e("label", { class: "scope-opt" }, [
@@ -1434,6 +1472,9 @@ function renderRegistrations(vm) {
   const pendingSelected = visibleIds.filter((id) => sel.includes(id) && (list.find((r) => String(r.id) === id) || {}).status === "PENDING")
   const rows = list.map((r) => {
     const stText = (typeof REG_STATUS !== "undefined" && REG_STATUS[r.status]) || r.status
+    const actSt = r.activityTitle ? actStatusLabel(r.activityStatus, r.activityDeleted) : ""
+    const answers = Array.isArray(r.answers) ? r.answers : []
+    const nonSensCount = answers.filter((a) => !a.sensitive).length
     return e("div", { class: "fl-card reg-card" + (sel.includes(String(r.id)) ? " selected" : ""), key: String(r.id) }, [
       e("div", { style: "display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px" }, [
         e("label", { style: "display:flex;align-items:center;gap:8px;cursor:pointer;font-size:15px" }, [
@@ -1443,22 +1484,33 @@ function renderRegistrations(vm) {
         e("span", { class: "pill " + r.status }, stText),
       ]),
       e("div", { style: "font-size:14px;font-family:monospace;color:#1F2937;margin-bottom:4px" }, r.phone || "—"),
-      e("div", { style: "font-size:12px;color:#8A90A0;margin-bottom:12px" }, "提交：" + fmtLocal(r.createdAt) + (r.title ? " · " + r.title : "")),
-      e("div", { class: "ops", style: "display:flex;gap:8px;flex-wrap:nowrap" }, [
+      e("div", { style: "font-size:12px;color:#8A90A0;margin-bottom:4px" }, "提交：" + fmtLocal(r.createdAt)),
+      e("div", { class: "reg-act-line", style: "font-size:12px;color:#4B5563;margin-bottom:8px;line-height:1.6" }, [
+        "所属活动：", e("b", { style: "color:#1F2937" }, r.activityTitle || "（活动记录不存在）"),
+        actSt ? e("span", { class: "tag reg-act-status" + ((r.activityDeleted || r.activityStatus === "UNPUBLISHED" || r.activityStatus === "ARCHIVED" || r.activityStatus === "ENDED") ? " lock" : ""), style: "margin-left:5px;font-size:11px" }, actSt) : null,
+      ]),
+      answers.length ? e("div", { class: "reg-answers", style: "background:#F8FAFC;border:1px solid #EEF0F4;border-radius:8px;padding:8px 10px;margin-bottom:10px;display:flex;flex-direction:column;gap:5px" },
+        answers.map((a) => e("div", { class: "reg-ans-row" + (a.sensitive ? " sens" : " plain"), key: a.key, style: "display:flex;gap:6px;font-size:13px;line-height:1.55;flex-wrap:wrap;align-items:baseline" }, [
+          e("span", { class: "reg-ans-label", style: "color:#6B7280;flex-shrink:0" }, (a.label || a.key) + "："),
+          e("b", { class: "reg-ans-val", style: "font-weight:600;word-break:break-all;color:" + (a.sensitive ? "#6B7280" : "#111827") }, (a.value === null || a.value === undefined || a.value === "") ? "—" : String(a.value)),
+          a.sensitive ? e("span", { class: "tag lock reg-ans-masked", style: "font-size:10px;padding:1px 5px" }, "敏感·已掩码") : null,
+        ]))) : e("div", { class: "reg-answers-empty", style: "font-size:12px;color:#9CA3AF;margin-bottom:10px" }, "该报名暂无表单字段内容"),
+      e("div", { class: "ops", style: "display:flex;gap:8px;flex-wrap:wrap;align-items:center" }, [
         r.status === "PENDING" ? e("button", { class: "btn sm okb reg-approve-btn", style: "white-space:nowrap", onClick: () => vm.reviewReg(r, true) }, "通过") : null,
         r.status === "PENDING" ? e("button", { class: "btn sm danger reg-reject-btn", style: "white-space:nowrap", onClick: () => vm.reviewReg(r, false) }, "驳回") : null,
         e("button", { class: "btn sm line reg-reveal-btn", style: "white-space:nowrap", onClick: () => vm.openReveal(r) }, "查看明文"),
+        nonSensCount ? e("span", { style: "font-size:11px;color:#8A90A0" }, "非敏感字段 " + nonSensCount + " 项已直接展示") : null,
       ]),
     ]) })
   return e("div", {}, [
     e("div", { class: "panel" }, [
       e("div", { style: "display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px" }, [
         e("div", { class: "capsules" }, caps.map(([k, l]) => e("button", { class: "capsule" + (vm.regFilter === k ? " on" : ""), key: "rc_" + k, onClick: () => { vm.regFilter = k; vm.regSel = [] } }, l))),
-        e("select", { class: "inp", style: "width:210px;max-width:100%;padding:7px 10px", value: vm.regActId, onChange: (ev) => { vm.regActId = ev.target.value; vm.loadRegs() } },
-          [e("option", { value: "" }, "全部活动")].concat(vm.activities.map((x) => e("option", { value: String(x.id), key: String(x.id) }, x.title)))),
+        e("select", { class: "inp reg-act-sel", style: "width:230px;max-width:100%;padding:7px 10px", value: vm.regActId, onChange: (ev) => { vm.regActId = ev.target.value; vm.loadRegs() } },
+          [e("option", { value: "" }, "全部活动（不含已删除）")].concat(vm.activities.map((x) => e("option", { value: String(x.id), key: String(x.id) }, x.title + "（" + actStatusLabel(x.status, false) + "）")))),
       ]),
       e("div", { style: "display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap" }, [
-        e("div", { style: "font-size:12px;color:#6B7280" }, "当前筛选共 " + list.length + " 条报名记录（姓名与手机号默认掩码；点击「查看明文」需验证登录口令并记入审计）"),
+        e("div", { style: "font-size:12px;color:#6B7280" }, "当前筛选共 " + list.length + " 条报名记录（非敏感字段直接展示，姓名/手机号等敏感项默认掩码；点「查看明文」验证登录口令后可查看全部字段明文并记入审计）"),
         e("div", { class: "bulk-bar" }, [
           e("label", { class: "bulk-all-label" }, [e("input", { type: "checkbox", class: "bulk-all-reg-cb", checked: allSelected, disabled: !list.length, onChange: vm.toggleAllRegs }), " 全选当前 " + list.length + " 条"]),
           e("span", { class: "bulk-count" }, "已选 " + sel.length + " 条" + (sel.length !== pendingSelected.length ? "（其中待审核 " + pendingSelected.length + " 条）" : "")),
@@ -1467,21 +1519,38 @@ function renderRegistrations(vm) {
           sel.length ? e("button", { class: "btn sm line bulk-reg-clear-btn", onClick: () => vm.regSel = [] }, "清空选择") : null,
         ]),
       ]),
-      e("div", { style: "font-size:11.5px;color:#8A90A0;margin-top:6px" }, "提示：批量通过/驳回只作用于所选记录中状态为「待审核」的报名；非待审核记录会被自动跳过。驳回原因将展示给用户。"),
+      e("div", { style: "display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px" }, [
+        e("div", { style: "font-size:11.5px;color:#8A90A0;line-height:1.6" }, "提示：批量通过/驳回只作用于所选记录中状态为「待审核」的报名；非待审核记录会被自动跳过。驳回原因将展示给用户。默认隐藏已删除活动的历史报名，避免已下线/删除的活动记录混淆当前活动。"),
+        e("label", { class: "reg-show-deleted-label", style: "display:flex;align-items:center;gap:4px;font-size:12px;color:#4B5563;cursor:pointer;white-space:nowrap" }, [
+          e("input", { type: "checkbox", class: "reg-show-deleted-cb", checked: !!vm.regShowDeleted, onChange: (ev) => { vm.regShowDeleted = ev.target.checked; vm.loadRegs() } }),
+          "显示已删除活动的历史报名",
+        ]),
+      ]),
     ]),
     rows.length ? e("div", { class: "fl-grid" }, rows) : e("div", { class: "panel empty" }, "暂无报名记录"),
   ]) }
+
 function renderRevealModal(vm) {
+  const rr = vm.revealResult || {}
+  const ans = Array.isArray(rr.answers) ? rr.answers : []
   return e("div", { class: "modal-mask", onClick: (ev) => { if (ev.target === ev.currentTarget) { vm.modal = null } } },
-    e("div", { class: "modal" }, e("h3", {}, "查看敏感信息明文（全程审计）"),
-      e("p", { style: "font-size:13px;color:#5A5F6B;margin-top:0" }, "出于个人信息保护要求，每次查看明文均需验证您的登录口令并填写用途，操作将写入不可篡改的审计链。"),
+    e("div", { class: "modal", style: "max-width:720px;max-height:86vh;overflow:auto" }, e("h3", {}, "查看敏感信息明文（全程审计）"),
+      e("p", { style: "font-size:13px;color:#5A5F6B;margin-top:0" }, "出于个人信息保护要求，每次查看明文均需验证您的登录口令并填写用途，操作将写入不可篡改的审计链。验证通过后可查看该报名全部字段的明文。"),
       !vm.revealResult ? e("div", {},
-        e("label", { class: "lbl" }, "当前登录口令"), e("input", { type: "password", class: "inp", value: vm.revealForm.password, onInput: (ev) => vm.revealForm.password = ev.target.value }),
-        e("label", { class: "lbl" }, "查看用途（至少 8 个字）"), e("input", { class: "inp", value: vm.revealForm.reason, onInput: (ev) => vm.revealForm.reason = ev.target.value, placeholder: "例如：电话确认报名信息是否到场" }),
-        e("div", { style: "display:flex;gap:10px;margin-top:18px" }, e("button", { class: "btn", onClick: vm.submitReveal }, "验证并查看"), e("button", { class: "btn line", onClick: () => vm.modal = null }, "取消"))) :
-        e("div", {},
-          Object.keys(vm.revealResult).map((k) => e("div", { class: "kv", style: "display:flex;justify-content:space-between;padding:12px 0;border-bottom:1px solid #eee;font-size:15px" }, e("span", { style: "color:#5A5F6B" }, k === "phone" ? "手机号" : "姓名"), e("b", { style: "font-family:monospace;font-size:18px" }, vm.revealResult[k] || "—"))),
-          e("div", { style: "display:flex;gap:10px;margin-top:18px" }, e("button", { class: "btn line", onClick: () => { if (navigator.clipboard) navigator.clipboard.writeText(JSON.stringify(vm.revealResult)) ; vm.toast("已复制") } }, "复制内容"), e("button", { class: "btn", onClick: () => vm.modal = null }, "我已知悉，关闭")))))
+        e("label", { class: "lbl" }, "当前登录口令"), e("input", { type: "password", class: "inp reveal-pw-inp", value: vm.revealForm.password, onInput: (ev) => vm.revealForm.password = ev.target.value }),
+        e("label", { class: "lbl" }, "查看用途（至少 8 个字）"), e("input", { class: "inp reveal-reason-inp", value: vm.revealForm.reason, onInput: (ev) => vm.revealForm.reason = ev.target.value, placeholder: "例如：核对奖励发放名单与用户站点ID" }),
+        e("div", { style: "display:flex;gap:10px;margin-top:18px" }, e("button", { class: "btn reveal-submit-btn", onClick: vm.submitReveal }, "验证并查看"), e("button", { class: "btn line", onClick: () => vm.modal = null }, "取消"))) :
+        e("div", { class: "reveal-result" },
+          rr.phone ? e("div", { class: "kv reveal-answer-row", style: "display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid #eee;font-size:14.5px" }, [e("span", { class: "reveal-answer-label", style: "color:#5A5F6B" }, "联系手机号"), e("b", { class: "reveal-answer-val", style: "font-family:monospace;font-size:16px" }, rr.phone)]) : null,
+          rr.name ? e("div", { class: "kv reveal-answer-row", style: "display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid #eee;font-size:14.5px" }, [e("span", { class: "reveal-answer-label", style: "color:#5A5F6B" }, "报名姓名"), e("b", { class: "reveal-answer-val", style: "font-family:monospace;font-size:16px" }, rr.name)]) : null,
+          ans.length ? e("div", { class: "reveal-answers", style: "margin-top:6px" }, ans.map((a) => e("div", { class: "kv reveal-answer-row", key: a.key, style: "display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid #eee;font-size:14.5px" }, [
+            e("span", { class: "reveal-answer-label", style: "color:#5A5F6B;flex-shrink:0" }, a.label || a.key),
+            e("b", { class: "reveal-answer-val", style: "font-family:monospace;font-size:14.5px;text-align:right;word-break:break-all" }, (a.value === null || a.value === undefined || a.value === "") ? "—" : String(a.value)),
+          ]))) : null,
+          e("div", { style: "display:flex;gap:10px;margin-top:18px;flex-wrap:wrap" }, [
+            e("button", { class: "btn line reveal-copy-btn", onClick: () => { if (navigator.clipboard) navigator.clipboard.writeText(JSON.stringify(vm.revealResult)) ; vm.toast("已复制") } }, "复制内容"),
+            e("button", { class: "btn reveal-close-btn", onClick: () => vm.modal = null }, "我已知悉，关闭"),
+          ]))))
 }
 
 function renderExports(vm) {
@@ -1587,18 +1656,28 @@ function renderFormLibList(vm) {
   const kindLabel = (f) => ((f.kind || "REGISTER") === "VOUCHER" ? "凭证表单" : "报名表单")
   const cats = vm.formCatOptions ? vm.formCatOptions() : []
   const flt = vm.formCatFilter || "ALL"
+  const af = vm.formActFilter || "ALL"
   const allow = flt === "ALL" ? null : (vm.formCatDescIds ? vm.formCatDescIds(flt) : null)
-  const list = (vm.formLibs || []).filter((f) => !allow || (f.category_id != null && allow.has(String(f.category_id))))
+  const actOpts = vm.formActOptions ? vm.formActOptions() : [{ value: "ALL", label: "全部活动" }]
+  const list = (vm.formLibs || []).filter((f) => {
+    const acts = parseBoundActs(f)
+    if (af === "NONE" && acts.length) return false
+    if (af !== "ALL" && af !== "NONE" && !acts.some((a) => String(a.id) === String(af))) return false
+    return !allow || (f.category_id != null && allow.has(String(f.category_id)))
+  })
   const rows = list.map((f) => {
     const kind = f.kind || "REGISTER"
     const catName = f.category_name || "未分类"
+    const acts = parseBoundActs(f)
+    const actsText = acts.length ? acts.map((a) => (a.title || "未命名活动") + "（" + actStatusLabel(a.status, a.deleted) + "）").join("、") : "未被任何活动使用（可删除或绑定到新活动）"
     return e("div", { class: "fl-card form-lib-card", key: String(f.id), "data-category-id": f.category_id ? String(f.category_id) : "" }, [
       e("div", { class: "fl-h" }, [
         e("b", { style: "font-size:14.5px" }, f.name || "未命名表单"),
         e("span", { class: "tag" + (kind === "VOUCHER" ? " lock" : ""), style: "margin-left:8px" }, kind === "VOUCHER" ? "凭证表单" : "报名表单"),
         e("span", { class: "tag form-cat-badge", style: "margin-left:6px" }, "分类：" + catName),
       ]),
-      e("div", { style: "font-size:12.5px;color:#6B7280;margin:6px 0 8px" }, "版本 v" + (f.version || 1) + " · 已被 " + Number(f.used_count || 0) + " 个活动绑定使用"),
+      e("div", { style: "font-size:12.5px;color:#6B7280;margin:6px 0 4px" }, "版本 v" + (f.version || 1) + " · 已被 " + Number(f.used_count || 0) + " 个活动绑定使用"),
+      e("div", { class: "form-bound-acts", style: "font-size:12px;color:" + (acts.length && acts.every((a) => a.deleted) ? "#B45309" : "#5A5F6B") + ";margin:0 0 8px;line-height:1.6" }, "关联活动：" + actsText),
       e("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px" }, [
         e("span", { style: "font-size:12px;color:#8A90A0" }, "归入分类："),
         e("select", { class: "inp form-cat-quick", style: "width:auto;max-width:220px;padding:6px 8px;font-size:12.5px", value: f.category_id ? String(f.category_id) : "", onChange: (ev) => vm.setFormCategory(f, ev.target.value) },
@@ -1618,16 +1697,18 @@ function renderFormLibList(vm) {
         e("button", { class: "btn sm form-new-btn", onClick: vm.createFormLib }, "+ 新建表单"),
       ]),
     ]),
-    e("p", { style: "font-size:12.5px;color:#5A5F6B;margin:0 0 10px;line-height:1.6" }, "一个表单可绑定给多个活动，一个活动仅绑定一个报名表单。修改已绑定表单字段并保存后，所有绑定它的活动会同步生效；活动列表里点「表单(n)」可为活动绑定或更换表单。支持三级表单分类（父分类筛选会包含其下所有子分类的表单）。"),
+    e("p", { style: "font-size:12.5px;color:#5A5F6B;margin:0 0 10px;line-height:1.6" }, "一个表单可绑定给多个活动，一个活动仅绑定一个报名表单。表单卡片会显示关联的活动及其状态（已发布 / 已下线 / 已删除）；修改字段保存后所有绑定活动同步生效。支持三级表单分类与按活动筛选。"),
     e("div", { style: "display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px" }, [
       e("span", { style: "font-size:12.5px;color:#6B7280" }, "按分类筛选："),
       e("select", { class: "inp form-cat-filter", style: "width:auto;max-width:260px;padding:7px 10px", value: flt, onChange: (ev) => vm.formCatFilter = ev.target.value },
         [e("option", { value: "ALL" }, "全部表单分类")].concat(cats.map((o) => e("option", { value: o.id, key: o.id }, o.label)))),
+      e("span", { style: "font-size:12.5px;color:#6B7280;margin-left:6px" }, "按活动筛选："),
+      e("select", { class: "inp form-act-filter", style: "width:auto;max-width:280px;padding:7px 10px", value: af, onChange: (ev) => vm.formActFilter = ev.target.value },
+        actOpts.map((o) => e("option", { value: o.value, key: o.value }, o.label))),
       e("span", { style: "font-size:12px;color:#8A90A0" }, "共 " + list.length + " 个表单" + (flt !== "ALL" ? "（含子分类）" : "")),
     ]),
-    rows.length ? e("div", { class: "fl-grid" }, rows) : e("div", { class: "empty" }, (vm.formLibs || []).length ? "该分类下暂无表单，可切换筛选或调整表单分类" : "表单库为空，点击右上角「+ 新建表单」创建"),
+    rows.length ? e("div", { class: "fl-grid" }, rows) : e("div", { class: "empty" }, (vm.formLibs || []).length ? "当前筛选条件下暂无表单，可切换分类/活动筛选" : "表单库为空，点击右上角「+ 新建表单」创建"),
   ]) }
-
 function renderCategoryModal(vm) {
   const scope = vm.catScope || "ACTIVITY"
   const all = vm.catRowsModal() || [], opts = vm.catOptionsModal() || []

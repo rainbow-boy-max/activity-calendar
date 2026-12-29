@@ -295,3 +295,12 @@ input[type=checkbox]{width:18px;height:18px;accent-color:#2F5BEA}
 .rt-url-tip{font-size:11.5px;color:#6B7280;margin-top:6px;line-height:1.6}
 .rt-area a.ext-doc-link{display:inline-flex;align-items:center;gap:4px;padding:7px 12px;margin:6px 0;border-radius:10px;background:#EEF4FF;border:1px solid #C7D9FF;color:#1D4ED8!important;font-weight:600;font-size:14px;text-decoration:none!important;cursor:pointer}
 .rt-area a.ext-doc-link:hover{background:#E0ECFF}
+
+/* 报名字段明细 / 表单关联活动 / 站点用户ID字段 */
+.reg-answers{max-height:240px;overflow:auto}
+.reg-ans-row.plain .reg-ans-val{color:#111827}
+.reg-act-line b{font-weight:600}
+.reg-show-deleted-label{user-select:none}
+.form-bound-acts{word-break:break-word}
+.site-uid-preset{background:#F4F8FF;border-color:#C7D9FF}
+.site-uid-preset b{color:#2F5BEA!important;font-weight:700}

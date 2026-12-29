@@ -9,7 +9,7 @@ import java.util.Set;
 /** 动态表单 Schema 校验：15 种字段类型、敏感级、必填项、选项、key 唯一性与命名 */
 public class FormSchemaValidator {
   public static final Set<String> TYPES = Set.of("text","textarea","number","radio","checkbox","select",
-      "multiselect","date","time","phone","idcard","region","image","video","file");
+      "multiselect","date","time","phone","idcard","region","image","video","file","site_uid");
   public static final Set<String> LEVELS = Set.of("GENERAL","SENSITIVE","TOP");
   private static final Set<String> NEED_OPTIONS = Set.of("radio","checkbox","select","multiselect");
   private final ObjectMapper mapper = new ObjectMapper();
@@ -33,6 +33,10 @@ public class FormSchemaValidator {
         errors.add(key + ": 姓名字段属敏感信息，敏感级不得为 GENERAL");
       if (("phone".equals(type) || "idcard".equals(type)) && "GENERAL".equals(level))
         errors.add(key + ": " + type + " 属敏感字段，敏感级不得为 GENERAL");
+      if ("site_uid".equals(type)) {
+        String sid = txt(f, "siteId");
+        if (sid == null || !sid.matches("\\d{1,19}")) errors.add(key + ": 站点用户ID字段缺少有效的 siteId（站点 ID）");
+      }
       if (NEED_OPTIONS.contains(type)) {
         JsonNode opts = f.get("options");
         if (opts == null || !opts.isArray() || opts.isEmpty()) errors.add(key + ": " + type + " 必须提供 options"); }
