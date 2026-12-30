@@ -7,6 +7,20 @@ const hexToB64 = (hex) => { const clean = hex.startsWith("0x") ? hex.slice(2) : 
 const pad = (n) => String(n).padStart(2, "0")
 const fmt = (ms) => { if (!ms) return "待定"; const d = new Date(Number(ms)); if (isNaN(d.getTime())) return "待定"; return d.getFullYear() + "-" + pad(d.getMonth()+1) + "-" + pad(d.getDate()) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds()) }
 const durStr = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); const d = Math.floor(s / 86400), hh = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60), sc = s % 60; return (d > 0 ? d + "天 " : "") + pad(hh) + ":" + pad(m) + ":" + pad(sc) }
+function isQuotaFullOf(a) {
+  if (!a) return false
+  if (a.quota_left !== undefined && a.quota_left !== null) return Number(a.quota_left) <= 0
+  const total = Number(a.quota_total || 0), used = Number(a.quota_used || 0)
+  return total <= 0 || used >= total
+}
+function isActNotEndedC(a, now) {
+  if (!a) return false
+  if (a.status && a.status !== "PUBLISHED") return false
+  const t = a.end_at !== undefined && a.end_at !== null ? (Number(a.end_at) || new Date(a.end_at).getTime()) : 0
+  const n = now || Date.now()
+  return t > 0 ? t > n : true
+}
+function isQuotaFullOpenAct(a) { return isQuotaFullOf(a) && isActNotEndedC(a) }
 function pwStrength(pw) {
   const v = String(pw || "")
   const lenOk = v.length >= 8, upper = /[A-Z]/.test(v), lower = /[a-z]/.test(v), digit = /\d/.test(v), special = /[^A-Za-z0-9]/.test(v)
@@ -475,7 +489,7 @@ const App = {
       const allow = key === "ALL" ? null : descIdSet(key)
       return list.value.filter((a) =>
         (!allow || (a.category_id != null && allow.has(String(a.category_id)))) &&
-        (filter.value === "all" || (filter.value === "open" ? cdOf(a).phase !== "ENDED" : cdOf(a).phase === "ENDED"))) })
+        (filter.value === "all" || (filter.value === "open" ? (isQuotaFullOpenAct(a) || cdOf(a).phase !== "ENDED") : (cdOf(a).phase === "ENDED" && !isQuotaFullOpenAct(a))))) })
 
     function isSens(f) { return (f.sensitiveLevel && f.sensitiveLevel !== "GENERAL") || f.type === "phone" || f.type === "idcard" }
     function fieldControl(f, target) {
@@ -546,6 +560,7 @@ const App = {
       return fieldControl(f, vVals) }
     async function submitReg() {
       msg.value = ""
+      if (isQuotaFullOpenAct(current.value)) { msg.value = "名额已满，活动未结束，请等待管理员补充名额或提前结束活动"; return }
       if (current.value.scope_type === "SITE" && (!token.value || (elig.value && !elig.value.matched))) { msg.value = "请先登录且确保账号绑定的站点符合本活动要求后再报名"; return }
       if (!consent.value || !consentRead.value) { msg.value = "请先阅读至底部并同意注意事项"; return }
       if (!pubKey.value) await loadPub()
@@ -690,7 +705,7 @@ const App = {
       submitting, success, msg, sseOn, qCode, qTail, qResult, editing, token, profile, siteInfo, sites, regExtraFields,
       authTab, loginMode, regMode, loginIdf, loginPw, regPhone, regEmail, regPw, regRows, authErr, authBusy, nsSiteId, nsUid, nsGuide,
       elig, memberDocCount, unlockedDocs, docOpenId, docRCode, docTail4, docErr, voucher, vEdit, vCred, vStatus, vNote, vErr, vMsg, vUploading,
-      vQueryCode, vQueryTail, myMatchedActs, filtered, cdOf, fmt, fieldControl, voucherFieldControl, openAuth, goAccount, logout,
+      vQueryCode, vQueryTail, myMatchedActs, filtered, cdOf, loadDetail, fmt, fieldControl, voucherFieldControl, openAuth, goAccount, logout,
       doLogin, doLoginByCode, addRegRow, delRegRow, doRegister, siteUidOf, nicknameDraft, profileBusy, nickMsg, nickErr, bindPhoneVal, bindPhonePw, bindEmailVal, bindEmailPw, bindBusy, bindMsg, bindErr, copyUserId, updateNickname, bindContact, addMySite, openDetail, goList, goQuery, unlockMemberDocs, loadVoucherView,
       submitReg, submitVoucher, copyCode, doQuery, startEdit, saveEdit, cancelReg,
       onConsentScroll, openConsentModal, onConsentBoxChange, onPolicyBoxChange, fillStrongPw, agreeConsent, regPw2, agreeUser, agreePrivacy, userRead, privacyRead, consentTopic, policies, catChildren, myRegs, myLoading, myMsg, editMineId, editMineVals, loadMyRegs, goMyRegs, activeRegForCode, toggleEditMine, saveEditMine, cancelMineByUser, verifyCfg, loginCode, regCode, regCodeChannel, resetIdf, resetCode, resetPw, cdKey, cdLeft, mockHint, authOk, sendVerifyCode, doResetPassword, oldPw, chgPw, chgPw2, chgMsg, chgErr, chgBusy, changeMyPassword, fillStrongChgPw, posterOpen, posterBusy, posterErr, posterUrl, posterTip, openPoster, sharePosterNow, downloadPosterNow, copyShareLink, closePoster, extDocOpen, extDocUrl, extDocTitle, extDocPlatform, extDocMode, extDocRead, extDocBusy, extDocErr, extDocEmbedKey, openExtDoc, closeExtDoc, switchExtDoc }
@@ -740,13 +755,15 @@ function renderCList(vm) {
   if (vm.l3Cats.length) blocks.push(kidsRow("三级分类", vm.l3Cats, vm.selL3, (id) => { vm.selL3 = id }, "l3-bar"))
   const cards = vm.filtered.map((a) => {
     const cd = vm.cdOf(a), left = Number(a.quota_left || 0), total = Number(a.quota_total || 100)
+    const fullOpen = isQuotaFullOpenAct(a)
     const pct = Math.min(100, Math.max(4, (total - left) * 100 / Math.max(1, total)))
     const cover = a.cover ? e("img", { class: "cover-photo", src: a.cover, alt: a.title }) :
-      e("div", { class: "cover" }, e("span", { class: "badge" + (cd.phase === "BEFORE" ? " hot" : "") }, cd.phase === "ENDED" ? "已结束" : (a.regNotStarted ? "报名未开始" : a.regClosed ? "报名截止" : "火热报名")),
+      e("div", { class: "cover" }, e("span", { class: "badge" + (fullOpen || cd.phase === "BEFORE" ? " hot" : "") }, fullOpen ? "名额已满" : (cd.phase === "ENDED" ? "已结束" : (a.regNotStarted ? "报名未开始" : a.regClosed ? "报名截止" : "火热报名"))),
         e("div", { class: "date-chip" }, e("b", {}, a.start_at ? new Date(Number(a.start_at)).getDate() : "--"), e("span", {}, a.start_at ? (new Date(Number(a.start_at)).getMonth() + 1) + "月" : "")))
     return e("article", { class: "card", onClick: () => vm.openDetail(a) }, cover,
       e("div", { class: "cbody" },
         e("div", { style: "display:flex;gap:6px;flex-wrap:wrap;align-items:center" }, e("span", { class: "cat-pill" }, a.category || "其他"),
+          fullOpen ? e("span", { class: "full-pill" }, "名额已满 · 活动未结束") : null,
           a.scope_type === "SITE" ? e("span", { class: "site-pill" }, "站点专属: " + (a.site_names || "")) : null,
           a.recurEnabled === 1 ? e("span", { class: "recur-pill" }, "周期活动") : null,
           Number(a.limit_enabled || 0) === 1 ? e("span", { class: "limit-pill" }, "限报 " + a.limit_max + " 次") : null,
@@ -756,8 +773,9 @@ function renderCList(vm) {
         e("div", { class: "cmeta" }, a.per_cycle_reg === 1 ? ("报名：每期独立截止（" + (a.cur_reg_cutoff ? "当前截止 " + vm.fmt(a.cur_reg_cutoff) : "每期开场前截止") + "）") : ("报名时间 " + (a.reg_start_at ? vm.fmt(a.reg_start_at) : "不限开始") + " 至 " + (a.reg_end_at ? vm.fmt(a.reg_end_at) : "活动结束"))),
         e("div", { class: "cmeta" }, (a.recurEnabled === 1 ? "整场区间 " : "活动时间 ") + vm.fmt(a.start_at) + " 至 " + vm.fmt(a.end_at)),
         e("div", { class: "qbar" }, e("i", { class: left <= 5 ? "low" : "", style: "width:" + pct + "%" })),
-        e("div", { class: "qtext" }, e("span", {}, "剩余名额"), e("span", { style: left <= 5 ? "color:#D64F22" : "" }, left + " / " + total + " 席")),
-        e("div", { class: "cfoot" }, e("div", { class: "cd" }, e("small", {}, cd.label), cd.text, cd.sub ? e("div", { style: "font-size:11px;color:#059669;margin-top:3px;max-width:220px;line-height:1.35" }, cd.sub) : null), e("span", { class: "btn ghost" }, "查看详情")))) })
+        e("div", { class: "qtext" }, e("span", {}, "剩余名额"), e("span", { style: left <= 5 ? "color:#D64F22" : "" }, left <= 0 ? ("0 / " + total + " 席（已满）") : (left + " / " + total + " 席"))),
+        fullOpen ? e("div", { class: "card-full-banner" }, "名额已满，活动未结束，等待管理员是否补充名额或提前结束活动") : null,
+        e("div", { class: "cfoot" }, e("div", { class: "cd" }, e("small", {}, fullOpen ? "名额已满 · 活动未结束" : cd.label), fullOpen ? e("div", { class: "full-cd-text" }, "待管理员处理") : cd.text, fullOpen ? e("div", { style: "font-size:11px;color:#B45309;margin-top:3px;max-width:240px;line-height:1.35" }, "补充名额、提前结束或到期自动结束") : (cd.sub ? e("div", { style: "font-size:11px;color:#059669;margin-top:3px;max-width:220px;line-height:1.35" }, cd.sub) : null)), e("span", { class: "btn ghost" }, "查看详情")))) })
   blocks.push(e("div", { class: "filters" },
     e("button", { class: "chip" + (vm.filter === "all" ? " on" : ""), onClick: () => vm.filter = "all" }, "全部状态"),
     e("button", { class: "chip" + (vm.filter === "open" ? " on" : ""), onClick: () => vm.filter = "open" }, "进行中 / 未开始"),
@@ -842,6 +860,12 @@ function renderCDetail(vm) {
     c.content ? e("div", { class: "rich-body", innerHTML: DOMPurify.sanitize(c.content) }) : e("p", { class: "rich-body", style: "color:#5A5F6B" }, c.summary || "主办方暂未填写更多图文介绍。"))
   const isSite = c.scope_type === "SITE"
   const myAct = vm.activeRegForCode(c.code)
+  const fullOpen = isQuotaFullOpenAct(c), qTotal = Number(c.quota_total || 0), qLeft = Math.max(0, Number(c.quota_left || 0)), qUsed = Math.max(0, qTotal - qLeft)
+  const fullBanner = fullOpen ? e("div", { class: "panel quota-full-banner" }, [
+    e("div", { class: "qfb-title" }, "名额已满 · 活动未结束"),
+    e("p", { class: "qfb-desc" }, "名额已满，活动未结束，等待管理员是否补充名额或提前结束活动"),
+    e("div", { class: "qfb-meta" }, "当前名额 " + qUsed + " / " + qTotal + "（剩余 0 席）" + (c.end_at ? " · 原定结束：" + vm.fmt(c.end_at) : "") + " · 管理员补充名额后本页将实时恢复报名"),
+  ]) : null
   const siteIneligible = isSite && (!vm.token || (vm.elig && !vm.elig.matched))
   let siteBanner = null
   if (isSite) {
@@ -891,6 +915,16 @@ function renderCDetail(vm) {
     kids.push(e("div", { class: "my-edit-hint", style: "margin-top:10px;font-size:12.5px;color:" + (myAct.canEdit === false ? "#DC2626" : "#6B7280") }, myAct.canEdit === false ? (myAct.editReason || "当前不可修改报名信息") : ("修改后需管理员再次审核" + (myAct.editRemaining != null ? " · 还可修改 " + myAct.editRemaining + " 次" : ""))))
     if (vm.myMsg) kids.push(e("div", { class: "auth-ok", style: "margin-top:10px" }, vm.myMsg))
     bodyPanel = e("div", { class: "panel mine-reg-panel" }, kids)
+  } else if (fullOpen) {
+    bodyPanel = e("div", { class: "panel quota-full-panel" }, [
+      e("h2", {}, "名额已满 · 暂不可报名"),
+      e("div", { class: "full-notice-box" }, "名额已满，活动未结束，等待管理员是否补充名额或提前结束活动"),
+      e("p", { style: "font-size:13.5px;color:#5A5F6B;line-height:1.8;margin:8px 0 0" }, "管理员可补充名额、提前结束活动，或暂不处理等原定结束时间自动结束。当前不展示报名表单；若管理员后续补充名额，本页会通过实时同步自动刷新恢复报名，也可点击下方刷新。"),
+      e("div", { style: "display:flex;gap:10px;flex-wrap:wrap;margin-top:14px" }, [
+        e("button", { class: "btn line refresh-quota-btn", onClick: () => vm.loadDetail(c.code) }, "刷新名额状态"),
+        e("button", { class: "btn ghost", onClick: vm.goList }, "返回活动列表"),
+      ]),
+    ])
   } else if (!vm.token) {
     bodyPanel = e("div", { class: "panel login-gate-panel" }, [
       e("h2", {}, "立即报名"),
@@ -914,7 +948,7 @@ function renderCDetail(vm) {
         f.type === "site_uid" ? e("div", { class: "site-uid-hint", style: "font-size:12px;color:" + (vm.siteUidOf(vm.profile, f.siteId) ? "#15803D" : "#B45309") + ";margin-top:5px;line-height:1.6" }, vm.siteUidOf(vm.profile, f.siteId) ? ("✓ 已自动带入您账号绑定的「" + (f.siteName || "对应站点") + "」用户ID（" + vm.siteUidOf(vm.profile, f.siteId) + "），如有误可直接修改") : ("未在账号中找到已绑定的「" + (f.siteName || "对应站点") + "」用户ID，请手动填写（可到个人中心绑定该站点）")) : null,
     ]))
     const regClosedNow = !!c.regClosed, regNotStartedNow = !!c.regNotStarted
-    const canSubmit = vm.formFields.length > 0 && vm.formState === "ok" && !siteIneligible && !regClosedNow && !regNotStartedNow
+    const canSubmit = !fullOpen && vm.formFields.length > 0 && vm.formState === "ok" && !siteIneligible && !regClosedNow && !regNotStartedNow
     const regWinNotice = (regClosedNow || regNotStartedNow) ? e("div", { class: "retry-box", style: "margin-bottom:12px" }, regNotStartedNow ? ("报名尚未开始，报名开始时间为 " + (c.reg_start_at ? vm.fmt(c.reg_start_at) : "待定")) : "报名已截止（截止时间 " + (c.reg_end_at ? vm.fmt(c.reg_end_at) : "—") + "）") : e("div", { style: "font-size:12.5px;color:#059669;background:#ECFDF5;border-radius:8px;padding:8px 10px;margin-bottom:10px" }, "报名开放中（距报名截止可在上方倒计时查看），报名成功后即可按规则提交凭证")
     const kids = [e("h2", {}, "立即报名"), siteBanner, regWinNotice, canSubmit ? formBody : null]
     if (canSubmit) {
@@ -948,13 +982,13 @@ function renderCDetail(vm) {
       e("div", {}, [e("div", { class: "cd-label" }, cd.label), e("div", { class: "cd-big" + (cd.warm ? " warm" : "") }, cd.text)]),
       e("div", { style: "text-align:right;font-size:13px;color:#5A5F6B" }, [
         e("div", {}, ["剩余名额 ", e("b", { style: "font-size:22px;color:#1A1B1E" }, c.quota_left), " 席"]),
-        e("div", {}, c.regClosed ? "报名已截止" : "报名进行中"),
+        e("div", {}, fullOpen ? "名额已满 · 活动未结束" : (c.regClosed ? "报名已截止" : "报名进行中")),
       ]),
     ]),
     metaDiv, infoChips,
   ])
   return e("main", { class: "detail" }, [
-    e("button", { class: "back", onClick: vm.goList }, "← 返回活动列表"), banner, dhero, richPanel, renderMemberDocs(vm), renderVoucherPanel(vm), bodyPanel,
+    e("button", { class: "back", onClick: vm.goList }, "← 返回活动列表"), banner, dhero, fullBanner, richPanel, renderMemberDocs(vm), renderVoucherPanel(vm), bodyPanel,
   ])
 }
 

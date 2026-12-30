@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -19,8 +20,9 @@ public class ActivityAdminController {
   private final ActivityExtraStore extra;
   private final AuditWriter audit;
   private final ActivityStateMachine sm = new ActivityStateMachine();
-  public ActivityAdminController(ActivityStore store, FormLibStore formLibStore, ActivityExtraStore extra, AuditWriter audit) {
-    this.store = store; this.formLibStore = formLibStore; this.extra = extra; this.audit = audit; }
+  private final JdbcTemplate db;
+  public ActivityAdminController(ActivityStore store, FormLibStore formLibStore, ActivityExtraStore extra, AuditWriter audit, JdbcTemplate db) {
+    this.store = store; this.formLibStore = formLibStore; this.extra = extra; this.audit = audit; this.db = db; }
 
   /** 头图允许：空 / 本站已上传媒体（/api/c/media/item/...）/ https 图床直链（CSP img-src 允许 https:） */
   private static String coverUrlError(String cover) {
@@ -138,6 +140,21 @@ public class ActivityAdminController {
       if (ve != null) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, ve); }
     audit.write(uid(req), role(req), "activity:update", "activity", String.valueOf(id), 0, ip(req), null, null);
     return ApiResponse.ok(store.byId(id)); }
+
+  /** 管理员为已满活动补充名额：只增加 quota_total（不动 quota_used），并触发 updated_at 使 SSE 通知 C 端刷新 */
+  @PostMapping("/activities/{id}/quota")
+  @Requires("activity:update")
+  public ApiResponse<Object> addQuota(@PathVariable long id, @RequestBody Map<String,Object> body, HttpServletRequest req) {
+    String st = store.statusOf(id);
+    if (st == null) return ApiResponse.fail(ErrorCode.NOT_FOUND.code, "活动不存在或已删除");
+    if ("ARCHIVED".equals(st) || "ENDED".equals(st)) return ApiResponse.fail(ErrorCode.FORBIDDEN.code, "已结束或已归档活动不可补充名额");
+    long add;
+    try { add = Long.parseLong(String.valueOf(body.get("addQuota"))); } catch (Exception e) { return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "补充名额需为整数"); }
+    if (add < 1 || add > 100000) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "单次补充名额需在 1-100000 之间");
+    db.update("UPDATE act_activity SET quota_total = quota_total + ?, updated_at = now() WHERE id = ? AND deleted = 0", add, id);
+    audit.write(uid(req), role(req), "activity:quota-add", "activity", String.valueOf(id), 0, ip(req), null, "{\"addQuota\":" + add + "}");
+    return ApiResponse.ok(store.byId(id));
+  }
 
   @PutMapping("/activities/{id}/bind-form")
   @Requires("activity:update")

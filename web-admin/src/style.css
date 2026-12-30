@@ -330,3 +330,15 @@ input[type=checkbox]{width:18px;height:18px;accent-color:#2F5BEA}
 
 /* V31 16:9 头图预览 & 报名筛选细节 */
 .upload-prev img{width:100%;aspect-ratio:16/9;height:auto;max-height:none;object-fit:cover;display:block;background:#F1F3F7}
+
+/* 名额已满（未结束）管理端提醒 */
+.tag-full-mini{display:inline-block;padding:2px 8px;border-radius:999px;background:#FFEDD5;color:#C2410C;font-size:11px;font-weight:700;margin-left:6px}
+.full-remind-panel{background:#FFFBEB;border:1px solid #FDE68A;box-shadow:0 6px 22px rgba(245,158,11,.08)}
+.full-remind-item{background:#fff;border:1px solid #FDE68A;border-radius:12px;padding:12px 14px;margin-top:10px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center}
+.full-remind-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14.5px;color:#111827}
+.full-mini-badge{font-size:11px;font-weight:600;color:#C2410C;background:#FFEDD5;border-radius:999px;padding:2px 8px}
+.full-remind-meta{font-size:12px;color:#6B7280;margin-top:4px;line-height:1.6}
+.full-remind-ops{display:flex;gap:6px;flex-wrap:wrap}
+.act-full-card-box{margin-top:10px;background:#FFFBEB;border:1px solid #FDE68A;border-radius:10px;padding:10px}
+.full-card-tip{font-size:12px;color:#B45309;line-height:1.6;margin-bottom:8px}
+.full-card-ops{display:flex;gap:6px;flex-wrap:wrap}

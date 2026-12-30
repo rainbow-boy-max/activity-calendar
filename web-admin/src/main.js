@@ -255,6 +255,14 @@ const MENU_GROUPS = [
 ]
 const ACT_STATUS_LABEL = { DRAFT: "草稿", PENDING: "待审核", PUBLISHED: "已发布", UNPUBLISHED: "已下线", ENDED: "已结束", ARCHIVED: "已归档" }
 function actStatusLabel(st, deleted) { return deleted ? "已删除" : (ACT_STATUS_LABEL[st] || st || "未知状态") }
+function isFullActiveAct(a) {
+  if (!a || a.status !== "PUBLISHED" || Number(a.deleted || 0) === 1) return false
+  const total = Number(a.quota_total || 0), used = Number(a.quota_used || 0)
+  const full = total <= 0 || used >= total
+  if (!full) return false
+  const end = actEndMs(a)
+  return end <= 0 || Date.now() < end
+}
 function parseBoundActs(f) { try { const v = f && f.bound_acts; const a = typeof v === "string" ? JSON.parse(v) : v; return Array.isArray(a) ? a : [] } catch (e) { return [] } }
 const FIELD_PRESETS = [
   { type: "text", label: "单行文本", icon: "T" }, { type: "textarea", label: "多行文本", icon: "¶" },
@@ -609,6 +617,31 @@ const App = {
     const sites = ref([]), siteEditing = ref(null), cusers = ref([]), docLibs = ref([]), docDraft = ref(null)
     const userTab = ref("list"), vouchers = ref([]), vFilterStatus = ref("ALL"), vFilterAct = ref(""), editingFormBack = ref("")
     async function loadActivities() { const r = await api("/api/b/activities", "GET"); if (r.json.code === 0) activities.value = r.json.data }
+    const fullIgnored = ref((() => { try { return JSON.parse(sessionStorage.getItem("acFullIgnore") || "{}") || {} } catch (e) { return {} } })())
+    const quotaModal = ref(null), quotaBusy = ref("")
+    const fullVisibleList = computed(() => activities.value.filter((a) => isFullActiveAct(a) && !fullIgnored.value[String(a.id)]))
+    function persistFullIgnored() { try { sessionStorage.setItem("acFullIgnore", JSON.stringify(fullIgnored.value)) } catch (e) {} }
+    function openQuotaModal(a) { quotaModal.value = { act: a, amount: 10 } }
+    function closeQuotaModal() { quotaModal.value = null }
+    async function submitQuotaModal() {
+      const m = quotaModal.value; if (!m || quotaBusy.value) return
+      const n = Number(m.amount)
+      if (!Number.isInteger(n) || n < 1 || n > 100000) { toast("请输入 1-100000 的整数名额"); return }
+      quotaBusy.value = "1"
+      const r = await api("/api/b/activities/" + m.act.id + "/quota", "POST", { addQuota: n })
+      quotaBusy.value = ""
+      if (r.json.code === 0) {
+        const ni = Object.assign({}, fullIgnored.value); delete ni[String(m.act.id)]; fullIgnored.value = ni; persistFullIgnored()
+        quotaModal.value = null; await loadActivities()
+        toast("已补充 " + n + " 个名额，活动名额已恢复可用")
+      } else toast(r.json.message || "补充名额失败") }
+    function confirmEndAct(a) {
+      if (!confirm("确定将活动「" + a.title + "」提前结束吗？结束后将停止报名并同步到 C 端。")) return
+      transitionAct(a, "end") }
+    function ignoreFull(a) {
+      fullIgnored.value = Object.assign({}, fullIgnored.value, { [String(a.id)]: true }); persistFullIgnored()
+      toast("已选择暂不处理：活动将按原结束时间自动结束（可点「恢复已忽略提醒」找回提示）") }
+    function restoreFullIgnored() { fullIgnored.value = {}; persistFullIgnored() }
     async function loadFormLibs() { const r = await api("/api/b/form-lib", "GET"); if (r.json.code === 0) formLibs.value = r.json.data || [] }
     function formActOptions() {
       const map = new Map()
@@ -908,7 +941,7 @@ const App = {
     async function testOss() { ossTesting.value = true; ossTestResult.value = ""; const r = await api("/api/b/oss/test", "POST"); ossTesting.value = false; ossTestOk.value = r.json.code === 0; ossTestResult.value = r.json.data ? r.json.data.result : r.json.message }
 
     const filteredActs = computed(() => activities.value.filter((a) =>
-      (actFilter.value === "ALL" || a.status === actFilter.value) &&
+      (actFilter.value === "FULL" ? isFullActiveAct(a) : (actFilter.value === "ALL" || a.status === actFilter.value)) &&
       (actCatFilter.value === "ALL" || (a.category_id != null && catDescIds(actCatFilter.value).has(String(a.category_id)))) &&
       (!actSearch.value || a.title.toLowerCase().includes(actSearch.value.toLowerCase()) || a.code.toLowerCase().includes(actSearch.value.toLowerCase()))))
     const filteredRegs = computed(() => regs.value.filter((r) => regFilter.value === "ALL" || r.status === regFilter.value))
@@ -968,7 +1001,7 @@ const App = {
       if (r.json.code === 0) { await loadActivities(); await loadFormLibs() } }
     onMounted(() => { if (token.value) fetchMe() })
     loadSiteInfo()
-    return { authed, siteInfo, siteForm, siteSaving, loadSiteInfo, saveSiteInfo, uploadSiteLogo, menuCollapsed, toggleMenuGroup, step, username, password, otp, oldPw, newPw, mustChange, mfaSecret, mfaUri, qrSvg, busy, authMsg, me, menu, toastMsg, modal, toast,
+    return { authed, fullIgnored, fullVisibleList, quotaModal, quotaBusy, openQuotaModal, closeQuotaModal, submitQuotaModal, confirmEndAct, ignoreFull, restoreFullIgnored, siteInfo, siteForm, siteSaving, loadSiteInfo, saveSiteInfo, uploadSiteLogo, menuCollapsed, toggleMenuGroup, step, username, password, otp, oldPw, newPw, mustChange, mfaSecret, mfaUri, qrSvg, busy, authMsg, me, menu, toastMsg, modal, toast,
       doLogin, doMfa, doChangePw, doActivateMfa, doLogout, startEnrollFlow, switchMenu, activities, filteredActs, actFilter, actCatFilter, categories, catNew, addCategory, actSearch, actMsg, savingAct, editingAct,
       newActivity, editActivity, saveActivity, goFormDesign, transitionAct, regs, filteredRegs, regFilter, regActId, regShowDeleted, loadRegs, reviewReg, openReveal, modalData, revealForm, revealResult, submitReveal,
       formLibs, editingFormId, drawerOpen, bindAct, bindFormId, openBindForm, saveBindForm, bindCurrentEditorForm, createFormLib, editFormLib, copyFormLib, delFormLib, loadFormLibs, catModalOpen, catParentId, catOptionsIndented, catSorted, catDescIds, quickAddChild, renameCategoryNode, moveCategoryToRoot, delCategoryNode, sites, siteEditing, startSiteNew, startSiteEdit, saveSiteForm, delSite, cusers, loadCusers, loadSites, toggleCuser, userTab, docLibs, docDraft, newDoc, editDoc, saveDoc, delDoc, vouchers, filteredVouchers, vFilterStatus, vFilterAct, loadVouchers, reviewVoucher, toggleSiteId, toggleDocSel, editVoucherForm, editingFormBack,
@@ -1120,6 +1153,7 @@ function renderShell(vm) {
       e("div", { class: "content" }, view)),
     vm.toastMsg ? e("div", { class: "toast" }, vm.toastMsg) : null,
     vm.modal === "reveal" ? renderRevealModal(vm) : null,
+    vm.quotaModal ? renderQuotaModal(vm) : null,
     vm.bindAct ? renderBindModal(vm) : null,
     vm.catModalOpen ? renderCategoryModal(vm) : null,
     vm.inlineDoc ? renderInlineDocModal(vm) : null,
@@ -1189,6 +1223,56 @@ function remainInfo(a) {
   return { text: "草稿未上线", cls: "color:#B45309", sub: "" } }
 function canDeleteAct(a) { return classifyAct(a) !== "soon" && classifyAct(a) !== "ongoing" && classifyAct(a) !== "upcoming" }
 
+function fullActActions(vm, a) {
+  return [
+    e("button", { class: "btn sm line full-add-btn", onClick: () => vm.openQuotaModal(a) }, "补充名额"),
+    e("button", { class: "btn sm danger full-end-btn", onClick: () => vm.confirmEndAct(a) }, "提前结束活动"),
+    e("button", { class: "btn sm ghost full-ignore-btn", onClick: () => vm.ignoreFull(a) }, "暂不处理（到期自动结束）"),
+  ]
+}
+function renderFullRemindBox(vm, list, isDash) {
+  const ignoredCnt = Object.keys(vm.fullIgnored || {}).length
+  if (!list.length && !ignoredCnt) return null
+  return e("div", { class: "panel full-remind-panel" + (isDash ? " dash-full-panel" : "") }, [
+    e("div", { class: "panel-h" }, [
+      e("h3", { style: "margin:0;color:#B45309" }, "⚠ 名额已满提醒（活动未结束）" + (list.length ? " · " + list.length + " 个" : "")),
+      e("div", { style: "display:flex;gap:8px;flex-wrap:wrap" }, [
+        ignoredCnt ? e("button", { class: "btn sm line full-restore-btn", onClick: vm.restoreFullIgnored }, "恢复已忽略提醒（" + ignoredCnt + "）") : null,
+        isDash ? e("button", { class: "btn sm line", onClick: () => { vm.actFilter = "FULL"; vm.switchMenu("activities") } }, "查看全部名额已满 →") : e("button", { class: "btn sm line full-reload-btn", onClick: vm.loadActivities }, "刷新"),
+      ]),
+    ]),
+    list.length ? e("p", { style: "font-size:12.5px;color:#7C4A03;margin:0 0 10px;line-height:1.7" }, "以下活动报名名额已满，但活动尚未结束。请决定是否补充名额、提前结束活动，或暂不处理让其到原定结束时间自动结束。") : e("p", { style: "font-size:12.5px;color:#6B7280;margin:0" }, "当前提醒已暂时忽略；点击「恢复已忽略提醒」可重新显示。"),
+    list.map((a) => {
+      const endMs = actEndMs(a), leftMs = endMs - Date.now()
+      const remDays = Math.floor(leftMs / 86400000), remHours = Math.max(1, Math.round(leftMs / 3600000))
+      const remTxt = leftMs > 0 ? (remDays >= 1 ? remDays + " 天" : remHours + " 小时") : ""
+      const endTxt = endMs > 0 ? ("预计结束：" + fmtLocal(a.end_at) + (remTxt ? "（剩余约 " + remTxt + "）" : "")) : "结束时间待定"
+      return e("div", { class: "full-remind-item", key: "fr_" + String(a.id), "data-act-id": String(a.id) }, [
+        e("div", { class: "full-remind-info" }, [
+          e("div", { class: "full-remind-title" }, [e("b", {}, a.title), e("span", { class: "full-mini-badge" }, "名额已满 · 活动未结束")]),
+          e("div", { class: "full-remind-meta" }, "已用名额 " + a.quota_used + " / " + a.quota_total + " · " + endTxt),
+        ]),
+        e("div", { class: "full-remind-ops" }, fullActActions(vm, a)),
+      ])
+    }),
+  ]) }
+function renderQuotaModal(vm) {
+  const m = vm.quotaModal; if (!m) return null
+  const a = m.act || {}, left = Math.max(0, Number(a.quota_total || 0) - Number(a.quota_used || 0))
+  return e("div", { class: "modal-mask", onClick: (ev) => { if (ev.target === ev.currentTarget) vm.closeQuotaModal() } },
+    e("div", { class: "modal quota-modal", style: "max-width:480px" }, [
+      e("h3", { style: "margin-top:0" }, "补充活动名额"),
+      e("p", { style: "font-size:14px;color:#111827;margin:0 0 8px;font-weight:600" }, a.title || ""),
+      e("p", { style: "font-size:13px;color:#5A5F6B;margin:0 0 12px" }, "当前名额：" + Number(a.quota_used || 0) + " / " + Number(a.quota_total || 0) + "（剩余 " + left + " 席）"),
+      e("label", { class: "lbl" }, "本次增加的名额数量（1-100000）"),
+      e("input", { type: "number", min: 1, max: 100000, class: "inp quota-add-inp", value: m.amount, onInput: (ev) => m.amount = ev.target.value }),
+      e("p", { style: "font-size:12px;color:#6B7280;line-height:1.7;margin:8px 0 0" }, "补充后 total 名额立即增加；C 端通过实时同步（约 2 秒）自动刷新，若未结束且未到报名截止即可重新报名。写入操作审计。"),
+      e("div", { style: "display:flex;gap:10px;margin-top:18px" }, [
+        e("button", { class: "btn quota-add-submit", disabled: !!vm.quotaBusy, onClick: vm.submitQuotaModal }, vm.quotaBusy ? "提交中…" : "确认补充名额"),
+        e("button", { class: "btn line quota-add-cancel", onClick: vm.closeQuotaModal }, "取消"),
+      ]),
+    ]))
+}
 function renderDashboard(vm) {
   const acts = vm.activities || [], regs = vm.regs || [], vs = vm.vouchers || []
   const gCount = { soon: 0, ongoing: 0, upcoming: 0, done: 0, unpub: 0, draft: 0 }
@@ -1242,7 +1326,10 @@ function renderDashboard(vm) {
     const a = soonAll[i]
     soonList.push(e("div", { class: "kv", key: "soon_" + String(a.id), style: "cursor:pointer", onClick: () => vm.editActivity(a) }, e("span", { style: "font-size:13px" }, a.title), e("b", { style: "color:#D97706;font-size:12px;white-space:nowrap" }, remainInfo(a).text)))
   }
+  const fullList = vm.fullVisibleList || [], fullIgnoredCnt = Object.keys(vm.fullIgnored || {}).length
   return e("div", { class: "dash-root" },
+    renderFullRemindBox(vm, fullList, true),
+    fullIgnoredCnt && !fullList.length ? e("div", { style: "margin:0 0 12px;font-size:12.5px;color:#6B7280" }, "有 " + fullIgnoredCnt + " 条名额已满提醒已被暂时忽略（到期自动结束） ", e("button", { class: "btn sm line full-restore-inline", onClick: vm.restoreFullIgnored }, "恢复提醒")) : null,
     e("div", { class: "kpi-grid" },
       e("div", { class: "kpi", onClick: () => vm.switchMenu("activities") }, e("div", { class: "l" }, "活动总数"), e("div", { class: "n" }, acts.length)),
       e("div", { class: "kpi", onClick: () => { vm.actFilter = "ALL"; vm.switchMenu("activities") } }, e("div", { class: "l" }, "即将完结（<7天）"), e("div", { class: "n", style: "color:#D97706" }, gCount.soon)),
@@ -1253,7 +1340,8 @@ function renderDashboard(vm) {
       e("div", { class: "capsules" },
         e("button", { class: "capsule blue", onClick: () => { vm.regFilter = "PENDING"; vm.switchMenu("registrations") } }, "待审核报名 " + pendRegsArr.length + " 条 →"),
         e("button", { class: "capsule blue", onClick: () => { vm.vFilterStatus = "PENDING"; vm.switchMenu("vouchers") } }, "待审核凭证 " + pendVArr.length + " 条 →"),
-        e("button", { class: "capsule blue", onClick: () => vm.switchMenu("activities") }, "即将完结活动 " + gCount.soon + " 个 →"))),
+        e("button", { class: "capsule blue", onClick: () => vm.switchMenu("activities") }, "即将完结活动 " + gCount.soon + " 个 →"),
+        (fullList.length || fullIgnoredCnt) ? e("button", { class: "capsule blue full-pending-capsule", style: "background:#FFFBEB;color:#B45309;font-weight:600", onClick: () => { vm.actFilter = "FULL"; vm.switchMenu("activities") } }, "名额已满（未结束）" + fullList.length + " 个 →") : null)),
     e("div", { class: "panel" }, e("div", { class: "panel-h" }, e("h3", {}, "近 14 天报名趋势"), e("span", { class: "ag-sub" }, "按报名创建日期统计")), trendChart),
     e("div", { class: "grid-edit dash-two-col" },
       e("div", { class: "panel" }, e("h3", { style: "margin-top:0" }, "活动状态与类型分布"),
@@ -1281,7 +1369,7 @@ function renderActivities(vm) {
   buckets.done.sort((x, y) => actEndMs(y) - actEndMs(x))
 
   const statusButtons = []
-  const sc = [["ALL","全部状态"],["PUBLISHED","已发布"],["DRAFT","草稿"],["UNPUBLISHED","已下架"],["ENDED","已结束"]]
+  const sc = [["ALL","全部状态"],["PUBLISHED","已发布"],["FULL","名额已满(未结束)"],["DRAFT","草稿"],["UNPUBLISHED","已下架"],["ENDED","已结束"]]
   for (let i = 0; i < sc.length; i++) statusButtons.push(e("button", { class: "capsule" + (vm.actFilter === sc[i][0] ? " on" : ""), key: "st_" + sc[i][0], onClick: (ev) => { vm.actFilter = sc[i][0] } }, sc[i][1]))
 
   const catButtons = [e("button", { class: "capsule blue" + (vm.actCatFilter === "ALL" ? " on" : ""), key: "cat_all", onClick: () => { vm.actCatFilter = "ALL" } }, "全部类型")]
@@ -1302,7 +1390,7 @@ function renderActivities(vm) {
       const canUnpub = a.status === "PUBLISHED" && actEndMs(a) > now
       const delBtn = canDeleteAct(a) ? e("button", { class: "btn sm danger act-del-btn", onClick: () => vm.deleteAct(a) }, "删除") : null
       const thumb = a.cover_url ? e("img", { class: "agc-thumb", src: a.cover_url }) : e("div", { class: "agc-thumb" })
-      const topRow = e("div", { class: "agc-top" }, thumb, e("div", { class: "agc-title-wrap" }, e("div", { class: "agc-title" }, a.title), e("div", { class: "agc-tags" }, e("span", { class: "cat-mini" }, a.category || "其他"))), e("span", { class: "pill " + a.status }, stText))
+      const topRow = e("div", { class: "agc-top" }, thumb, e("div", { class: "agc-title-wrap" }, e("div", { class: "agc-title" }, a.title), e("div", { class: "agc-tags" }, e("span", { class: "cat-mini" }, a.category || "其他"), isFullActiveAct(a) ? e("span", { class: "tag-full-mini" }, "名额已满·未结束") : null)), e("span", { class: "pill " + a.status }, stText))
       const opsRow = e("div", { class: "ops", style: "margin-top:10px" },
         e("button", { class: "btn sm line", onClick: () => vm.editActivity(a) }, "编辑"),
         e("button", { class: "btn sm ghost", onClick: () => vm.openBindForm(a) }, "表单(" + Number(a.field_count || 0) + ")"),
@@ -1317,9 +1405,15 @@ function renderActivities(vm) {
         e("div", { class: "agc-meta agc-time-line" }, "报名时间：" + (a.reg_start_at ? fmtLocal(a.reg_start_at) : "不限开始") + " 至 " + (a.reg_end_at ? fmtLocal(a.reg_end_at) : "活动结束")),
         e("div", { class: "agc-meta agc-time-line" }, (tsX.recur ? "整场区间：" : "活动时间：") + fmtLocal(a.start_at) + " 至 " + (a.end_at ? fmtLocal(a.end_at) : "—")),
         tsX.recur ? e("div", { class: "agc-meta", style: "color:#2F5BEA" }, "第 " + noX + " 期时段：" + fmtLocal(new Date(tsX.curS).toISOString()) + " 至 " + fmtLocal(new Date(tsX.curE).toISOString())) : null,
-        e("div", { class: "agc-meta" }, "名额：" + a.quota_used + "/" + a.quota_total),
+        e("div", { class: "agc-meta", style: isFullActiveAct(a) ? "color:#D97706;font-weight:600" : "" }, "名额：" + a.quota_used + "/" + a.quota_total + (isFullActiveAct(a) ? "（已满）" : "")),
         e("div", { class: "agc-remain", style: ri.cls }, ri.text),
         ri.sub ? e("div", { class: "agc-meta", style: "color:#059669;font-size:12px" }, ri.sub) : null,
+        isFullActiveAct(a) ? (vm.fullIgnored && vm.fullIgnored[String(a.id)]
+          ? e("div", { class: "act-full-ignored-tip", style: "margin-top:8px;font-size:12px;color:#6B7280;display:flex;align-items:center;gap:6px;flex-wrap:wrap" }, [ e("span", {}, "名额已满（已选择暂不处理）"), e("button", { class: "btn sm line full-card-restore-btn", onClick: () => vm.restoreFullIgnored() }, "恢复提醒") ])
+          : e("div", { class: "act-full-card-box" }, [
+              e("div", { class: "full-card-tip" }, "名额已满且活动未结束，请决定补充名额、提前结束或到期自动结束："),
+              e("div", { class: "full-card-ops" }, fullActActions(vm, a)),
+            ])) : null,
         opsRow]))
     }
     panels.push(e("div", { class: "act-group-block", key: "grp_" + gd.k },
@@ -1338,6 +1432,8 @@ function renderActivities(vm) {
     e("div", { class: "act-cat-row" }, e("span", { class: "row-lbl" }, "状态筛选"), e("div", { class: "capsules cat-scroll" }, statusButtons)))
 
   const result = [headerPanel]
+  const fbox = renderFullRemindBox(vm, vm.fullVisibleList || [], false)
+  if (fbox) result.push(fbox)
   if (!panels.length) result.push(e("div", { class: "panel empty" }, "暂无符合条件的活动"))
   else for (let i = 0; i < panels.length; i++) result.push(panels[i])
   return e("div", { class: "act-root" }, result)
