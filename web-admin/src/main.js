@@ -1,4 +1,4 @@
-import { createApp, ref, reactive, computed, onMounted, onUnmounted, watch, h } from "vue"
+import { createApp, ref, reactive, computed, onMounted, onUnmounted, watch, nextTick, h } from "vue"
 import QRCode from "qrcode"
 import { marked } from "marked"
 const e = (t, p, ...k) => h(t, p || {}, k.flat(Infinity).filter((x) => x !== null && x !== undefined && x !== false))
@@ -1722,10 +1722,231 @@ function renderActivities(vm) {
   else for (let i = 0; i < panels.length; i++) result.push(panels[i])
   return e("div", { class: "act-root" }, result)
 }
+
+// 自定义日期时间选择器（替代原生 datetime-local：修复原生弹层超出屏幕底部无法下滑/翻页的问题；支持时/分/秒独立滚动列、步进按钮、直接输入、视口内自动翻转定位）
+function parseDtLocal(v) {
+  if (!v) return null
+  const m = String(v).trim().replace("T", " ").match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:\s+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?$/)
+  if (!m) return null
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]), h = Number(m[4] || 0), mi = Number(m[5] || 0), sec = Number(m[6] || 0)
+  if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || sec > 59) return null
+  const dt = new Date(y, mo - 1, d, h, mi, sec)
+  if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) return null
+  return { y, m: mo, d, h, mi, s: sec }
+}
+const DateTimePicker = {
+  props: { modelValue: { type: String, default: "" }, inputClass: { type: String, default: "" }, placeholder: { type: String, default: "YYYY-MM-DD HH:mm:ss" } },
+  emits: ["update:modelValue"],
+  setup(props, { emit }) {
+    const rootEl = ref(null), popEl = ref(null), open = ref(false), textVal = ref(""), editingText = ref(false)
+    const init = new Date()
+    const viewY = ref(init.getFullYear()), viewM = ref(init.getMonth() + 1)
+    const cur = reactive({ y: init.getFullYear(), m: init.getMonth() + 1, d: init.getDate(), h: 9, mi: 0, s: 0 })
+    const pos = reactive({ top: 0, left: 0, maxH: 460 })
+    let hourColEl = null, minColEl = null, secColEl = null, rafId = 0
+
+    const fmtCanon = (o) => (o.y + "-" + pad(o.m) + "-" + pad(o.d) + "T" + pad(o.h) + ":" + pad(o.mi) + ":" + pad(o.s))
+    const fmtDisp = (o) => (o.y + "-" + pad(o.m) + "-" + pad(o.d) + " " + pad(o.h) + ":" + pad(o.mi) + ":" + pad(o.s))
+    function syncFromProp() {
+      const p = parseDtLocal(props.modelValue)
+      textVal.value = p ? fmtDisp(p) : (props.modelValue || "")
+      if (p) { Object.assign(cur, p); viewY.value = p.y; viewM.value = p.m }
+    }
+    watch(() => props.modelValue, () => { if (!editingText.value) syncFromProp() }, { immediate: true })
+
+    function emitCur() { textVal.value = fmtDisp(cur); emit("update:modelValue", fmtCanon(cur)) }
+
+    function updatePos() {
+      if (!open.value || !rootEl.value) return
+      const r = rootEl.value.getBoundingClientRect()
+      const vw = window.innerWidth || document.documentElement.clientWidth || 1024
+      const vh = window.innerHeight || document.documentElement.clientHeight || 768
+      const W = Math.min(316, Math.max(260, vw - 16))
+      pos.maxH = Math.max(220, vh - 16)
+      pos.left = Math.max(8, Math.min(r.left, vw - W - 8))
+      const popH = (popEl.value && popEl.value.offsetHeight) || 432
+      const effH = Math.min(popH, pos.maxH)
+      let top = r.bottom + 6
+      if (r.bottom + 6 + effH > vh - 8) {
+        top = (r.top - 6 - effH >= 8) ? (r.top - 6 - effH) : 8
+      }
+      pos.top = Math.max(8, Math.min(top, Math.max(8, vh - 8 - effH)))
+    }
+    function schedulePos() {
+      if (!open.value) return
+      if (rafId) cancelAnimationFrame(rafId)
+      rafId = requestAnimationFrame(() => { rafId = 0; updatePos() })
+    }
+    function scrollColsToCur() {
+      const pairs = [[hourColEl, cur.h], [minColEl, cur.mi], [secColEl, cur.s]]
+      for (const [el, idx] of pairs) {
+        if (el) { const ch = el.clientHeight || 126; el.scrollTop = Math.max(0, idx * 28 - ch / 2 + 14) }
+      }
+    }
+    async function openPop() {
+      if (open.value) return
+      const p = parseDtLocal(props.modelValue)
+      if (p) { Object.assign(cur, p); viewY.value = p.y; viewM.value = p.m }
+      else { const n = new Date(); Object.assign(cur, { y: n.getFullYear(), m: n.getMonth() + 1, d: n.getDate(), h: n.getHours(), mi: n.getMinutes(), s: n.getSeconds() }); viewY.value = cur.y; viewM.value = cur.m }
+      open.value = true
+      updatePos()
+      await nextTick()
+      updatePos()
+      scrollColsToCur()
+    }
+    function closePop() { open.value = false; editingText.value = false }
+
+    function pickDay(dObj) {
+      cur.y = dObj.y; cur.m = dObj.m; cur.d = dObj.d
+      viewY.value = dObj.y; viewM.value = dObj.m
+      emitCur()
+    }
+    function pickTime(part, val, closeAfter) {
+      cur[part] = val
+      emitCur()
+      if (closeAfter) closePop()
+    }
+    function shiftMonth(delta) {
+      const d = new Date(viewY.value, viewM.value - 1 + delta, 1)
+      viewY.value = d.getFullYear(); viewM.value = d.getMonth() + 1
+    }
+    function stepTime(part, delta) {
+      const max = part === "h" ? 24 : 60
+      cur[part] = (cur[part] + delta + max) % max
+      emitCur()
+    }
+    function setNow() {
+      const n = new Date()
+      Object.assign(cur, { y: n.getFullYear(), m: n.getMonth() + 1, d: n.getDate(), h: n.getHours(), mi: n.getMinutes(), s: n.getSeconds() })
+      viewY.value = cur.y; viewM.value = cur.m
+      emitCur(); scrollColsToCur()
+    }
+    function clearVal() { textVal.value = ""; emit("update:modelValue", ""); closePop() }
+
+    function commitText() {
+      const raw = String(textVal.value || "").trim()
+      if (!raw) { if (props.modelValue) emit("update:modelValue", ""); return }
+      const p = parseDtLocal(raw)
+      if (p) { Object.assign(cur, p); viewY.value = p.y; viewM.value = p.m; textVal.value = fmtDisp(cur); if (fmtCanon(cur) !== props.modelValue) emit("update:modelValue", fmtCanon(cur)) }
+      else { const old = parseDtLocal(props.modelValue); textVal.value = old ? fmtDisp(old) : "" }
+    }
+    function onInpInput(ev) {
+      editingText.value = true
+      textVal.value = ev.target.value
+      const p = parseDtLocal(textVal.value)
+      if (p) { Object.assign(cur, p); viewY.value = p.y; viewM.value = p.m; emit("update:modelValue", fmtCanon(cur)) }
+    }
+
+    const calDays = computed(() => {
+      const y = viewY.value, m = viewM.value
+      const first = new Date(y, m - 1, 1)
+      const start = new Date(y, m - 1, 1 - ((first.getDay() + 6) % 7))
+      const nowD = new Date()
+      const out = []
+      for (let i = 0; i < 42; i++) {
+        const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i)
+        out.push({ y: d.getFullYear(), m: d.getMonth() + 1, d: d.getDate(), inMonth: d.getMonth() === m - 1, today: d.getFullYear() === nowD.getFullYear() && d.getMonth() === nowD.getMonth() && d.getDate() === nowD.getDate(), sel: d.getFullYear() === cur.y && d.getMonth() + 1 === cur.m && d.getDate() === cur.d })
+      }
+      return out
+    })
+    const years = computed(() => {
+      const base = new Date().getFullYear(), set = new Set()
+      for (let y = base - 3; y <= base + 5; y++) set.add(y)
+      set.add(cur.y)
+      return Array.from(set).sort((a, b) => a - b)
+    })
+
+    function onDocDown(ev) {
+      if (open.value && rootEl.value && !rootEl.value.contains(ev.target)) { commitText(); closePop() }
+    }
+    function onDocKey(ev) {
+      if (!open.value) return
+      if (ev.key === "Escape") { ev.stopPropagation(); commitText(); closePop() }
+    }
+    function onWinScroll(ev) {
+      if (!open.value) return
+      if (popEl.value && ev.target && ev.target !== document && popEl.value.contains(ev.target)) return
+      schedulePos()
+    }
+
+    onMounted(() => {
+      document.addEventListener("mousedown", onDocDown)
+      document.addEventListener("keydown", onDocKey)
+      window.addEventListener("resize", schedulePos)
+      window.addEventListener("scroll", onWinScroll, true)
+    })
+    onUnmounted(() => {
+      if (rafId) cancelAnimationFrame(rafId)
+      document.removeEventListener("mousedown", onDocDown)
+      document.removeEventListener("keydown", onDocKey)
+      window.removeEventListener("resize", schedulePos)
+      window.removeEventListener("scroll", onWinScroll, true)
+    })
+
+    const timeCol = (part, label, max, elSetter) => e("div", { class: "dtp-col dtp-col-" + part }, [
+      e("div", { class: "dtp-col-head" }, [
+        e("button", { type: "button", class: "dtp-step-btn dtp-step-up", title: label + "加一", onMousedown: (ev) => ev.preventDefault(), onClick: (ev) => { ev.stopPropagation(); stepTime(part, 1); scrollColsToCur() } }, "▲"),
+        e("span", {}, label),
+        e("button", { type: "button", class: "dtp-step-btn dtp-step-down", title: label + "减一", onMousedown: (ev) => ev.preventDefault(), onClick: (ev) => { ev.stopPropagation(); stepTime(part, -1); scrollColsToCur() } }, "▼"),
+      ]),
+      e("div", { class: "dtp-col-list", ref: (el) => elSetter(el), onWheel: (ev) => ev.stopPropagation() },
+        Array.from({ length: max }, (_, i) => e("div", {
+          class: "dtp-ti" + (cur[part] === i ? " on" : ""), key: part + "_" + i, "data-val": String(i),
+          onMousedown: (ev) => ev.preventDefault(),
+          onClick: (ev) => { ev.stopPropagation(); pickTime(part, i, false) },
+          onDblclick: (ev) => { ev.stopPropagation(); pickTime(part, i, true) },
+        }, pad(i)))),
+    ])
+
+    return () => e("div", { class: "dtp-root", ref: rootEl }, [
+      e("div", { class: "dtp-input-wrap" }, [
+        e("input", {
+          type: "text", class: "inp dtp-input " + (props.inputClass || ""), value: textVal.value,
+          placeholder: props.placeholder, autocomplete: "off", "aria-label": "日期时间",
+          onFocus: () => { openPop() },
+          onClick: () => { openPop() },
+          onInput: onInpInput,
+          onBlur: () => { editingText.value = false; commitText() },
+          onKeydown: (ev) => { if (ev.key === "Enter") { ev.preventDefault(); commitText(); closePop() } else if (ev.key === "Escape") { closePop() } else if (ev.key === "ArrowDown") { ev.preventDefault(); openPop() } },
+        }),
+        e("button", { type: "button", class: "dtp-icon-btn dtp-cal-btn", title: "打开日期时间选择器", tabindex: "-1", onMousedown: (ev) => ev.preventDefault(), onClick: (ev) => { ev.stopPropagation(); open.value ? closePop() : openPop() } },
+          e("svg", { viewBox: "0 0 24 24", width: 16, height: 16, fill: "none", stroke: "currentColor", "stroke-width": 1.8, "stroke-linecap": "round", "stroke-linejoin": "round" }, [e("rect", { x: 3, y: 5, width: 18, height: 16, rx: 2 }), e("path", { d: "M16 3v4M8 3v4M3 11h18" })])),
+      ]),
+      open.value ? e("div", { class: "dtp-pop", ref: popEl, style: { top: pos.top + "px", left: pos.left + "px", maxHeight: pos.maxH + "px" }, onClick: (ev) => ev.stopPropagation() }, [
+        e("div", { class: "dtp-hd" }, [
+          e("button", { type: "button", class: "dtp-hd-btn dtp-prev-m", title: "上个月", onClick: () => shiftMonth(-1) }, "‹"),
+          e("div", { class: "dtp-hd-title" }, [
+            e("select", { class: "dtp-sel dtp-year-sel", value: viewY.value, onChange: (ev) => { viewY.value = Number(ev.target.value) } }, years.value.map((y) => e("option", { value: y, key: "y" + y }, y + "年"))),
+            e("select", { class: "dtp-sel dtp-month-sel", value: viewM.value, onChange: (ev) => { viewM.value = Number(ev.target.value) } }, Array.from({ length: 12 }, (_, i) => e("option", { value: i + 1, key: "m" + i }, (i + 1) + "月"))),
+          ]),
+          e("button", { type: "button", class: "dtp-hd-btn dtp-next-m", title: "下个月", onClick: () => shiftMonth(1) }, "›"),
+        ]),
+        e("div", { class: "dtp-week" }, ["一", "二", "三", "四", "五", "六", "日"].map((w) => e("span", { key: "w" + w }, w))),
+        e("div", { class: "dtp-grid" }, calDays.value.map((d) => e("div", {
+          class: "dtp-day" + (d.inMonth ? "" : " muted") + (d.today ? " today" : "") + (d.sel ? " sel" : ""), key: d.y + "_" + d.m + "_" + d.d, onClick: () => pickDay(d),
+        }, String(d.d)))),
+        e("div", { class: "dtp-time-wrap" }, [
+          e("div", { class: "dtp-cols" }, [
+            timeCol("h", "时", 24, (el) => { hourColEl = el }),
+            timeCol("mi", "分", 60, (el) => { minColEl = el }),
+            timeCol("s", "秒", 60, (el) => { secColEl = el }),
+          ]),
+          e("div", { class: "dtp-hint" }, "时 / 分 / 秒 列可上下滚动，或用 ▲▼ 微调；双击时间项直接选定"),
+        ]),
+        e("div", { class: "dtp-ft" }, [
+          e("button", { type: "button", class: "dtp-ft-btn dtp-now-btn", onClick: setNow }, "此刻"),
+          e("button", { type: "button", class: "dtp-ft-btn dtp-clear-btn", onClick: clearVal }, "清空"),
+          e("button", { type: "button", class: "dtp-ft-btn primary dtp-ok-btn", onClick: () => { commitText(); emitCur(); closePop() } }, "确定"),
+        ]),
+      ]) : null,
+    ])
+  }
+}
+
 function renderActivityEdit(vm) {
   const a = vm.editingAct
   if (!a) return e("div", {})
-  const dt = (label, key, cls) => e("div", { class: "fld" }, e("label", { class: "lbl", style: "margin-top:0" }, label), e("input", { type: "datetime-local", step: "1", class: "inp " + (cls || ""), value: a[key] || "", onInput: (ev) => a[key] = ev.target.value }))
+  const dt = (label, key, cls) => e("div", { class: "fld" }, e("label", { class: "lbl", style: "margin-top:0" }, label), h(DateTimePicker, { modelValue: a[key] || "", "onUpdate:modelValue": (v) => { a[key] = v }, inputClass: cls || "", placeholder: "点击选择，或直接输入日期时间" }))
   const uploadCover = () => { vm.uploadCoverBusy = true; triggerPickImage((url) => { a.coverUrl = url; vm.uploadCoverBusy = false; vm.toast("封面已上传") }) }
   const applyCoverUrl = () => { const u = String(a.coverUrl || "").trim(); if (!u) { vm.toast("请先填写图床图片链接"); return } if (!/^https:\/\/[^\s"'<>]+$/i.test(u)) { vm.toast("图床图片链接需以 https:// 开头"); return } a.coverUrl = u; vm.toast("已使用图床链接作为头图，保存活动后生效") }
   const catSelect = e("div", { class: "fld" }, e("label", { class: "lbl", style: "margin-top:0" }, "活动分类（来自分类树，最多三级）"),
