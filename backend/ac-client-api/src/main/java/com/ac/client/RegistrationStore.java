@@ -1,6 +1,7 @@
 
 package com.ac.client;
 import com.ac.common.ErrorCode;
+import com.ac.domain.AddressBook;
 import com.ac.crypto.CipherProvider;
 import com.ac.crypto.Sm2Envelope;
 import com.ac.domain.AnswerValidator;
@@ -41,8 +42,9 @@ public class RegistrationStore {
     catch (Exception e) { throw new BizException(ErrorCode.SYSTEM.code, "schema 解析失败"); }
   }
 
-  public Map<String,Object> submit(String code, Map<String,Object> rawAnswers) { return submit(code, rawAnswers, null); }
-  public Map<String,Object> submit(String code, Map<String,Object> rawAnswers, String auth) {
+  public Map<String,Object> submit(String code, Map<String,Object> rawAnswers) { return submit(code, rawAnswers, null, null); }
+  public Map<String,Object> submit(String code, Map<String,Object> rawAnswers, String auth) { return submit(code, rawAnswers, auth, null); }
+  public Map<String,Object> submit(String code, Map<String,Object> rawAnswers, String auth, Map<String,Object> shippingIn) {
     Long cUserId = null;
     if (auth != null && auth.startsWith("Bearer ")) {
       try { com.ac.security.JwtService.Claims cl = jwt.parse(auth.substring(7), "c"); if (cl.sub != null) { Long uid = Long.valueOf(cl.sub); List<Integer> sts = db.queryForList("SELECT status FROM c_user WHERE id = ?", Integer.class, uid); if (!sts.isEmpty() && sts.get(0) == 1) cUserId = uid; } } catch (Exception ignored) {}
@@ -52,7 +54,7 @@ public class RegistrationStore {
     Map<String,String> answers = decodeAnswers(rawAnswers);
     return tx.execute(st -> {
       List<Map<String,Object>> acts = db.queryForList(
-          "SELECT id, status, quota_total, quota_used, reg_start_at, reg_end_at, scope_type, start_at, end_at, recur_enabled, session_minutes, rest_minutes, cycle_reg_mode, auto_next, limit_enabled, limit_max, limit_scope FROM act_activity WHERE code = ? AND deleted = 0 FOR UPDATE", code);
+          "SELECT id, status, quota_total, quota_used, reg_start_at, reg_end_at, scope_type, start_at, end_at, recur_enabled, session_minutes, rest_minutes, cycle_reg_mode, auto_next, limit_enabled, limit_max, limit_scope, reward_enabled, reward_type FROM act_activity WHERE code = ? AND deleted = 0 FOR UPDATE", code);
       if (acts.isEmpty()) throw new BizException(ErrorCode.NOT_FOUND.code, "活动不存在");
       Map<String,Object> a = acts.get(0);
       long aid = ((Number) a.get("id")).longValue();
@@ -80,6 +82,26 @@ public class RegistrationStore {
       int total = ((Number) a.get("quota_total")).intValue();
       int used = ((Number) a.get("quota_used")).intValue();
       if (total <= 0 || used >= total) throw new BizException(ErrorCode.QUOTA_FULL.code, "名额已满");
+      boolean needsShip = ((Number) a.getOrDefault("reward_enabled", 0)).intValue() == 1 && "PHYSICAL".equals(String.valueOf(a.get("reward_type")));
+      final String[] sh = new String[7];
+      if (needsShip) {
+        Map<String,Object> so = shippingIn == null ? Map.of() : shippingIn;
+        String rn = so.get("receiver") == null ? "" : String.valueOf(so.get("receiver")).trim();
+        String rp = so.get("phone") == null ? "" : String.valueOf(so.get("phone")).trim();
+        String pv = so.get("province") == null ? "" : String.valueOf(so.get("province")).trim();
+        String ct = so.get("city") == null ? "" : String.valueOf(so.get("city")).trim();
+        String ds = so.get("district") == null ? "" : String.valueOf(so.get("district")).trim();
+        String dt = so.get("detail") == null ? "" : String.valueOf(so.get("detail")).trim();
+        String zp = so.get("postalCode") == null ? "" : String.valueOf(so.get("postalCode")).trim();
+        if (rn.isEmpty() || rn.length() > 30) throw new BizException(ErrorCode.BAD_PARAM.code, "请填写实物奖励收件人姓名（1-30 字）");
+        if (!rp.matches("1\\d{10}")) throw new BizException(ErrorCode.BAD_PARAM.code, "请填写正确的收件手机号（11 位）");
+        String matchZip = AddressBook.zipOf(pv, ct, ds);
+        if (matchZip == null) throw new BizException(ErrorCode.BAD_PARAM.code, "请选择有效的省 / 市 / 区县");
+        if (zp.isEmpty()) zp = matchZip;
+        if (!zp.matches("\\d{6}")) throw new BizException(ErrorCode.BAD_PARAM.code, "邮编需为 6 位数字（已按区县自动匹配，可修改）");
+        if (dt.length() < 5 || dt.length() > 200) throw new BizException(ErrorCode.BAD_PARAM.code, "详细地址需为 5-200 字");
+        sh[0] = rn; sh[1] = rp; sh[2] = pv; sh[3] = ct; sh[4] = ds; sh[5] = dt; sh[6] = zp;
+      }
       List<Map<String,Object>> ts = db.queryForList(
           "SELECT fl.id, fl.version, fl.schema::text AS sch FROM act_activity a JOIN form_lib fl ON fl.id = a.form_template_id WHERE a.id = ?", aid);
       if (ts.isEmpty()) throw new BizException(4001, "该活动暂未开放报名表单");
@@ -109,6 +131,11 @@ public class RegistrationStore {
           id, aid, tid, ver, (fUserId == null ? "GUEST" : "C_USER"), fUserId, sha256Hex(retrieve), crypto.seal(phone.getBytes(StandardCharsets.UTF_8), "reg.phone"), pbidx,
           name == null ? null : crypto.seal(name.getBytes(StandardCharsets.UTF_8), "reg.name"), curCycleKey);
       writeAnswers(id, schema, answers);
+      if (needsShip) {
+        db.update("INSERT INTO reg_shipping_info(registration_id, activity_id, user_id, receiver_enc, phone_enc, phone_bidx, province, city, district, detail_enc, postal_code) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            id, aid, fUserId, crypto.seal(sh[0].getBytes(StandardCharsets.UTF_8), "reg.shipping.receiver"), crypto.seal(sh[1].getBytes(StandardCharsets.UTF_8), "reg.shipping.phone"), crypto.blindIndex(sh[1]),
+            sh[2], sh[3], sh[4], crypto.seal(sh[5].getBytes(StandardCharsets.UTF_8), "reg.shipping.detail"), sh[6]);
+      }
       db.update("UPDATE act_activity SET quota_used = quota_used + 1, updated_at = now() WHERE id = ?", aid);
       db.update("INSERT INTO act_quota_ledger(activity_id, registration_id, delta, kind) VALUES (?,?,1,'GRAB')", aid, id);
       return Map.of("id", id, "retrieveCode", retrieve, "status", "PENDING");

@@ -14,7 +14,9 @@ public class RegistrationController {
     String code = String.valueOf(body.get("activityCode"));
     @SuppressWarnings("unchecked") Map<String,Object> answers = (Map<String,Object>) body.get("answers");
     if (answers == null) throw new BizException(1001, "answers 必填");
-    return ApiResponse.ok(store.submit(code, answers, auth)); }
+    @SuppressWarnings("unchecked")
+    Map<String,Object> shipping = body.get("shipping") instanceof Map<?,?> m ? (Map<String,Object>) m : null;
+    return ApiResponse.ok(store.submit(code, answers, auth, shipping)); }
   @GetMapping("/api/c/registrations/by-code")
   public ApiResponse<Object> query(@RequestParam String retrieveCode, @RequestParam String phoneTail4) {
     return ApiResponse.ok(store.queryByCode(retrieveCode, phoneTail4)); }

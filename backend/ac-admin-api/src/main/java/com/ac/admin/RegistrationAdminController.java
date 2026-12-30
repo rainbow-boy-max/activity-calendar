@@ -4,6 +4,7 @@ import com.ac.common.ApiResponse;
 import com.ac.common.ErrorCode;
 import com.ac.common.Masking;
 import com.ac.crypto.CipherProvider;
+import com.ac.domain.NoticeMailService;
 import com.ac.security.AdminPrincipal;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -18,10 +19,30 @@ public class RegistrationAdminController {
   private final JdbcTemplate db;
   private final CipherProvider crypto;
   private final AuditWriter audit;
+  private final NoticeMailService mail;
   private final ObjectMapper mapper = new ObjectMapper();
   private final Map<Long, Map<String, Map<String,Object>>> schemaCache = new java.util.concurrent.ConcurrentHashMap<>();
-  public RegistrationAdminController(JdbcTemplate db, CipherProvider crypto, AuditWriter audit) {
-    this.db = db; this.crypto = crypto; this.audit = audit; }
+  public RegistrationAdminController(JdbcTemplate db, CipherProvider crypto, AuditWriter audit, NoticeMailService mail) {
+    this.db = db; this.crypto = crypto; this.audit = audit; this.mail = mail; }
+  /** 审核结果邮件通知（报名审核通过/驳回）；用户未绑定邮箱或邮件通道未启用时静默跳过，绝不影响审核结果 */
+  private NoticeMailService.SendOutcome sendReviewMail(long regId, boolean approve, String reason, HttpServletRequest req) {
+    try {
+      List<Map<String,Object>> rr = db.queryForList("SELECT r.user_id, r.contact_name_enc, r.activity_id, a.title, a.code FROM reg_registration r LEFT JOIN act_activity a ON a.id = r.activity_id WHERE r.id = ?", regId);
+      if (rr.isEmpty() || rr.get(0).get("user_id") == null) return null;
+      Map<String,Object> r = rr.get(0);
+      long uid = ((Number) r.get("user_id")).longValue();
+      String email = mail.userEmail(uid); if (email == null || email.isBlank()) return null;
+      String base = NoticeRequestSupport.baseUrl(mail, req);
+      Map<String,String> vars = mail.baseVars(base);
+      vars.put("user_name", mail.userName(uid, mail.decryptContactName(r.get("contact_name_enc"))));
+      vars.put("activity_title", r.get("title") == null ? "活动" : String.valueOf(r.get("title")));
+      vars.put("result", approve ? "审核通过" : "已驳回");
+      vars.put("reason", approve ? "报名信息审核通过，请按活动安排参加。" : (reason == null || reason.isBlank() ? "报名信息不符合要求，请修改后重新提交。" : reason));
+      vars.put("time", mail.nowTime());
+      vars.put("activity_url", base + "/#activity=" + (r.get("code") == null ? "" : r.get("code")));
+      return mail.sendMail("REG_REVIEW", email, vars, "reg-review:" + regId + ":" + System.currentTimeMillis(), r.get("activity_id") == null ? null : ((Number) r.get("activity_id")).longValue(), false);
+    } catch (Exception e) { return null; } }
+
   @GetMapping("")
   @Requires("reg:read")
   public ApiResponse<Object> list(@RequestParam(required = false) Long activityId,
@@ -124,13 +145,19 @@ public class RegistrationAdminController {
     if (ids.size() > 200) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "一次最多批量审核 200 条");
     AdminPrincipal p = (AdminPrincipal) req.getAttribute("principal");
     long uid = Long.parseLong(p.userId());
-    int updated = 0;
+    int updated = 0, emailed = 0;
     for (Long id : ids) {
       int n = db.update("UPDATE reg_registration SET status = ?, reject_reason = ?, updated_at = now() WHERE id = ? AND status = 'PENDING'",
           approve ? "APPROVED" : "REJECTED", approve ? null : reason, id);
-      if (n > 0) { updated += n; audit.write(uid, p.role(), "reg:review", "reg", String.valueOf(id), 0, req.getRemoteAddr(), null, null); }
+      if (n > 0) {
+        updated += n; audit.write(uid, p.role(), "reg:review", "reg", String.valueOf(id), 0, req.getRemoteAddr(), null, null);
+        NoticeMailService.SendOutcome eo = sendReviewMail(id, approve, reason, req);
+        if (eo != null && eo.ok) emailed++;
+      }
     }
-    return ApiResponse.ok(Map.of("updated", updated, "selected", ids.size(), "status", approve ? "APPROVED" : "REJECTED"));
+    Map<String,Object> res = new LinkedHashMap<>();
+    res.put("updated", updated); res.put("selected", ids.size()); res.put("status", approve ? "APPROVED" : "REJECTED"); res.put("emailed", emailed);
+    return ApiResponse.ok(res);
   }
 
   @PostMapping("/{id}/review")
@@ -142,6 +169,7 @@ public class RegistrationAdminController {
         approve ? "APPROVED" : "REJECTED", approve ? null : reason, id);
     AdminPrincipal p = (AdminPrincipal) req.getAttribute("principal");
     audit.write(Long.parseLong(p.userId()), p.role(), "reg:review", "reg", String.valueOf(id), 0, req.getRemoteAddr(), null, null);
-    return ApiResponse.ok(Map.of("updated", n, "status", approve ? "APPROVED" : "REJECTED")); }
+    NoticeMailService.SendOutcome eo = n > 0 ? sendReviewMail(id, approve, reason, req) : null;
+    return ApiResponse.ok(Map.of("updated", n, "status", approve ? "APPROVED" : "REJECTED", "emailed", eo != null && eo.ok)); }
 }
 

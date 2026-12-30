@@ -2,6 +2,7 @@ package com.ac.admin;
 import com.ac.common.ApiResponse;
 import com.ac.common.ErrorCode;
 import com.ac.crypto.CipherProvider;
+import com.ac.domain.NoticeMailService;
 import com.ac.security.AdminPrincipal;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -18,8 +19,9 @@ public class VoucherAdminController {
   private final JdbcTemplate db;
   private final CipherProvider cipher;
   private final AuditWriter audit;
+  private final NoticeMailService mail;
   private final ObjectMapper mapper = new ObjectMapper();
-  public VoucherAdminController(JdbcTemplate db, CipherProvider cipher, AuditWriter audit) { this.db = db; this.cipher = cipher; this.audit = audit; }
+  public VoucherAdminController(JdbcTemplate db, CipherProvider cipher, AuditWriter audit, NoticeMailService mail) { this.db = db; this.cipher = cipher; this.audit = audit; this.mail = mail; }
 
   @GetMapping("")
   @Requires("activity:read")
@@ -82,6 +84,24 @@ public class VoucherAdminController {
     return "file";
   }
 
+  private NoticeMailService.SendOutcome sendVoucherMail(long voucherId, boolean approve, String reason, HttpServletRequest req) {
+    try {
+      List<Map<String,Object>> rr = db.queryForList("SELECT r.user_id, r.contact_name_enc, v.activity_id, a.title, a.code FROM voucher_submission v LEFT JOIN reg_registration r ON r.id = v.registration_id LEFT JOIN act_activity a ON a.id = v.activity_id WHERE v.id = ?", voucherId);
+      if (rr.isEmpty() || rr.get(0).get("user_id") == null) return null;
+      Map<String,Object> r = rr.get(0);
+      long uid = ((Number) r.get("user_id")).longValue();
+      String email = mail.userEmail(uid); if (email == null || email.isBlank()) return null;
+      String base = NoticeRequestSupport.baseUrl(mail, req);
+      Map<String,String> vars = mail.baseVars(base);
+      vars.put("user_name", mail.userName(uid, mail.decryptContactName(r.get("contact_name_enc"))));
+      vars.put("activity_title", r.get("title") == null ? "活动" : String.valueOf(r.get("title")));
+      vars.put("result", approve ? "审核通过" : "已驳回");
+      vars.put("reason", approve ? "活动凭证审核通过，感谢您的参与。" : (reason == null || reason.isBlank() ? "凭证材料不符合要求，请修改后重新提交。" : reason));
+      vars.put("time", mail.nowTime());
+      vars.put("activity_url", base + "/#activity=" + (r.get("code") == null ? "" : r.get("code")));
+      return mail.sendMail("VOUCHER_REVIEW", email, vars, "voucher-review:" + voucherId + ":" + System.currentTimeMillis(), r.get("activity_id") == null ? null : ((Number) r.get("activity_id")).longValue(), false);
+    } catch (Exception e) { return null; } }
+
   @PostMapping("/review-batch")
   @Requires("activity:update")
   public ApiResponse<Object> reviewBatch(@RequestBody Map<String,Object> body, HttpServletRequest req) {
@@ -96,7 +116,7 @@ public class VoucherAdminController {
     AdminPrincipal p = (AdminPrincipal) req.getAttribute("principal");
     long uid = Long.parseLong(p.userId());
     String target = approve ? "APPROVED" : "REJECTED";
-    int updated = 0;
+    int updated = 0, emailed = 0;
     for (Long id : ids) {
       List<Map<String,Object>> cur = db.queryForList("SELECT id, status FROM voucher_submission WHERE id = ?", id);
       if (cur.isEmpty()) continue;
@@ -105,8 +125,12 @@ public class VoucherAdminController {
           target, approve ? "" : reason, uid, id);
       updated += 1;
       audit.write(uid, p.role(), "voucher:review", "voucher", String.valueOf(id), 0, req.getRemoteAddr(), null, null);
+      NoticeMailService.SendOutcome eo = sendVoucherMail(id, approve, reason, req);
+      if (eo != null && eo.ok) emailed++;
     }
-    return ApiResponse.ok(Map.of("updated", updated, "selected", ids.size(), "status", target));
+    Map<String,Object> res = new LinkedHashMap<>();
+    res.put("updated", updated); res.put("selected", ids.size()); res.put("status", target); res.put("emailed", emailed);
+    return ApiResponse.ok(res);
   }
 
   @PostMapping("/{id}/review")
@@ -122,5 +146,6 @@ public class VoucherAdminController {
     db.update("UPDATE voucher_submission SET status = ?, review_note = ?, reviewed_by = ?, reviewed_at = now(), updated_at = now() WHERE id = ?",
         approve ? "APPROVED" : "REJECTED", reason, uid, id);
     audit.write(uid, p.role(), "voucher:review", "voucher", String.valueOf(id), 0, req.getRemoteAddr(), null, null);
-    return ApiResponse.ok(Map.of("status", approve ? "APPROVED" : "REJECTED")); }
+    NoticeMailService.SendOutcome eo = sendVoucherMail(id, approve, reason, req);
+    return ApiResponse.ok(Map.of("status", approve ? "APPROVED" : "REJECTED", "emailed", eo != null && eo.ok)); }
 }

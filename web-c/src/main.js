@@ -53,10 +53,12 @@ const App = {
     const catNodes = ref([]), selL1 = ref("ALL"), selL2 = ref("ALL"), selL3 = ref("ALL")
     const formLoading = ref(false), formState = ref("ok"), formError = ref("")
     const formVals = reactive({}), editVals = reactive({}), regExtra = reactive({}), vVals = reactive({})
+    const addressRegions = ref(null), ship = reactive({ receiver: "", phone: "", province: "", city: "", district: "", detail: "", postalCode: "" })
     const consent = ref(false), consentRead = ref(false), consentOpen = ref(false), readDone = ref(false), readPct = ref(0), consentBox = ref(null)
     const submitting = ref(false), success = ref(null), msg = ref(""), nowTick = ref(Date.now()), drift = ref(0), sseOn = ref(false)
     const qCode = ref(""), qTail = ref(""), qResult = ref(null), editing = ref(false), pubKey = ref("")
     const token = ref(localStorage.getItem("acUserToken") || ""), profile = ref(null)
+    const myRewards = ref([]), myRewardsLoading = ref(false), myRewardsMsg = ref("")
     const siteInfo = ref({ siteName: "活动中心", logoUrl: "", tagline: "发现值得参与的活动", footerText: "" })
     const sites = ref([]), regExtraFields = ref([]), authTab = ref("login"), backAfterAuth = ref("")
     const loginIdf = ref(""), loginPw = ref(""), regPhone = ref(""), regEmail = ref(""), regPw = ref("")
@@ -156,6 +158,7 @@ const App = {
       if (p.phoneSelf) {
         const pf = formFields.value.find((f) => f.type === "phone")
         if (pf && (!formVals[pf.key] || String(formVals[pf.key]).trim() === "")) formVals[pf.key] = p.phoneSelf
+        if (!ship.phone) ship.phone = p.phoneSelf
       }
       // 站点用户ID 专用字段：自动带入当前登录用户在该站点绑定的用户ID（已有内容不覆盖，用户可手动修改）
       for (const f of formFields.value) {
@@ -174,6 +177,21 @@ const App = {
     function logout() { setToken("", null); view.value = "list" }
     function openAuth(tab, backCode) { authTab.value = tab || "login"; backAfterAuth.value = backCode || ""; authErr.value = ""; view.value = "auth"; window.scrollTo(0, 0) }
     function goAccount() { if (!token.value) { openAuth("login"); return } loadProfile(); view.value = "account"; window.scrollTo(0, 0) }
+    async function loadAddressRegions() {
+      if (addressRegions.value) return addressRegions.value
+      try { const cached = sessionStorage.getItem("acCnAddrRegions"); if (cached) { addressRegions.value = JSON.parse(cached); return addressRegions.value } } catch (e) {}
+      const r = await api("/api/c/address/regions", "GET", null, false)
+      if (r.code === 0 && Array.isArray(r.data)) { addressRegions.value = r.data; try { sessionStorage.setItem("acCnAddrRegions", JSON.stringify(r.data)) } catch (e) {} return r.data }
+      return null }
+    async function loadMyRewards() {
+      if (!token.value) { myRewards.value = []; return }
+      myRewardsLoading.value = true; myRewardsMsg.value = ""
+      const r = await api("/api/c/rewards/mine", "GET", null, true)
+      myRewardsLoading.value = false
+      if (r.code === 0 && Array.isArray(r.data)) myRewards.value = r.data
+      else myRewardsMsg.value = r.message || "奖励加载失败" }
+    async function openMyRewards() { if (!token.value) { openAuth("login"); return } view.value = "myrewards"; window.scrollTo(0, 0); await loadMyRewards() }
+    function copyRewardTrack(code) { try { if (navigator.clipboard) navigator.clipboard.writeText(String(code || "")) } catch (e) {} myRewardsMsg.value = "快递单号已复制：" + code }
 
     async function doLogin() {
       authErr.value = ""; authOk.value = ""
@@ -374,12 +392,14 @@ const App = {
       unlockedDocs.value = null; docErr.value = ""; vCred.value = null; vStatus.value = "NONE"; vNote.value = ""; vErr.value = ""; vMsg.value = ""
       for (const k in formVals) delete formVals[k]
       for (const k in vVals) delete vVals[k]
+      Object.assign(ship, { receiver: "", phone: (profile.value && profile.value.phoneSelf) || "", province: "", city: "", district: "", detail: "", postalCode: "" })
       window.scrollTo(0, 0)
       await loadDetail(a.code) }
     async function loadDetail(code) {
       const r = await api("/api/c/activities/" + code, "GET", null, false)
       if (r.code !== 0) { msg.value = r.message; return }
       current.value = Object.assign({}, r.data)
+      if (Number(current.value.reward_enabled || 0) === 1 && current.value.reward_type === "PHYSICAL") loadAddressRegions()
       memberDocCount.value = Number(r.data.member_doc_count || 0)
       const c = await api("/api/c/activities/" + code + "/countdown", "GET", null, false)
       if (c.code === 0 && c.data) { current.value._cd = c.data; drift.value = c.data.serverNow - Date.now() }
@@ -562,6 +582,14 @@ const App = {
       msg.value = ""
       if (isQuotaFullOpenAct(current.value)) { msg.value = "名额已满，活动未结束，请等待管理员补充名额或提前结束活动"; return }
       if (current.value.scope_type === "SITE" && (!token.value || (elig.value && !elig.value.matched))) { msg.value = "请先登录且确保账号绑定的站点符合本活动要求后再报名"; return }
+      const needShip = Number(current.value.reward_enabled || 0) === 1 && current.value.reward_type === "PHYSICAL"
+      if (needShip) {
+        if (!String(ship.receiver || "").trim()) { msg.value = "请填写实物奖励收件人姓名"; return }
+        if (!/^1\d{10}$/.test(String(ship.phone || "").trim())) { msg.value = "请填写正确的收件手机号（11 位）"; return }
+        if (!ship.province || !ship.city || !ship.district) { msg.value = "请选择完整的省 / 市 / 区县收件地址"; return }
+        if (!String(ship.detail || "").trim() || String(ship.detail).trim().length < 5) { msg.value = "请填写详细收件地址（至少 5 个字）"; return }
+        if (!/^\d{6}$/.test(String(ship.postalCode || "").trim())) { msg.value = "请填写 6 位邮编（选择区县后已自动匹配，可修改）"; return }
+      }
       if (!consent.value || !consentRead.value) { msg.value = "请先阅读至底部并同意注意事项"; return }
       if (!pubKey.value) await loadPub()
       submitting.value = true
@@ -572,7 +600,7 @@ const App = {
           if (v === undefined || v === "") continue
           if (isSens(f) && pubKey.value) out[f.key] = { cipher: hexToB64("04" + sm2.doEncrypt(String(v), pubKey.value, 1)) }
           else out[f.key] = v }
-        const r = await api("/api/c/registrations", "POST", { activityCode: current.value.code, answers: out }, true)
+        const r = await api("/api/c/registrations", "POST", { activityCode: current.value.code, answers: out, shipping: needShip ? { receiver: String(ship.receiver).trim(), phone: String(ship.phone).trim(), province: ship.province, city: ship.city, district: ship.district, detail: String(ship.detail).trim(), postalCode: String(ship.postalCode).trim() } : null }, true)
         if (r.code === 0) {
           success.value = r.data; consent.value = false; consentRead.value = false;
           const phoneKey = (formFields.value.find((f) => f.type === "phone") || {}).key
@@ -693,6 +721,7 @@ const App = {
         const hm = location.hash.match(/^#(?:activity|act)=([A-Za-z0-9_-]+)/)
         if (hm) { await openDetail({ code: decodeURIComponent(hm[1]) }) }
         else if (location.hash === "#my") { if (token.value) view.value = "myregs"; }
+        else if (location.hash === "#myrewards") { openMyRewards() }
       }
       timer = setInterval(() => { nowTick.value = Date.now() }, 1000)
       poll = setInterval(() => { if (view.value === "list") loadList() }, 30000)
@@ -702,7 +731,7 @@ const App = {
 
     return { view, list, filter, current, formFields, catNodes, selL1, selL2, selL3, l1Cats, l2Cats, l3Cats, activeCatKey,
       formLoading, formState, formError, formVals, editVals, regExtra, vVals, consent, consentOpen, readDone, readPct, consentBox,
-      submitting, success, msg, sseOn, qCode, qTail, qResult, editing, token, profile, siteInfo, sites, regExtraFields,
+      submitting, success, msg, sseOn, qCode, qTail, qResult, editing, token, profile, siteInfo, myRewards, myRewardsLoading, myRewardsMsg, loadMyRewards, openMyRewards, copyRewardTrack, addressRegions, ship, sites, regExtraFields,
       authTab, loginMode, regMode, loginIdf, loginPw, regPhone, regEmail, regPw, regRows, authErr, authBusy, nsSiteId, nsUid, nsGuide,
       elig, memberDocCount, unlockedDocs, docOpenId, docRCode, docTail4, docErr, voucher, vEdit, vCred, vStatus, vNote, vErr, vMsg, vUploading,
       vQueryCode, vQueryTail, myMatchedActs, filtered, cdOf, loadDetail, fmt, fieldControl, voucherFieldControl, openAuth, goAccount, logout,
@@ -717,6 +746,7 @@ const App = {
     else if (vm.view === "detail" && vm.current) main = renderCDetail(vm)
     else if (vm.view === "my" || vm.view === "myregs") main = renderCMyRegs(vm)
     else if (vm.view === "auth") main = renderCAuth(vm)
+    else if (vm.view === "myrewards") main = renderCMyRewards(vm)
     else main = renderCAccount(vm)
     return e("div", {}, renderCHeader(vm), main, renderCFooter(vm), vm.consentOpen ? renderCConsent(vm) : null, vm.posterOpen ? renderPosterModal(vm) : null, vm.extDocOpen ? renderExtDocModal(vm) : null)
   }
@@ -738,7 +768,7 @@ function renderCHeader(vm) {
     e("nav", { class: "nav" },
       e("button", { class: vm.view === "list" ? "on" : "", onClick: vm.goList }, e("span", { class: "nav-full" }, "全部活动"), e("span", { class: "nav-mini" }, "活动")),
       e("button", { class: (vm.view === "myregs" || vm.view === "my") ? "on" : "", onClick: vm.goQuery }, e("span", { class: "nav-full" }, "我的报名"), e("span", { class: "nav-mini" }, "报名")),
-      e("button", { class: (vm.view === "account" || vm.view === "auth") ? "on nav-user-btn" : "nav-user-btn", onClick: () => vm.token ? vm.goAccount() : vm.openAuth("login") },
+      e("button", { class: (vm.view === "account" || vm.view === "auth" || vm.view === "myrewards") ? "on nav-user-btn" : "nav-user-btn", onClick: () => vm.token ? vm.goAccount() : vm.openAuth("login") },
         e("span", { class: "nav-full" }, vm.token ? "我的账号" : "登录 / 注册"), e("span", { class: "nav-mini" }, vm.token ? "我的" : "登录")))))
 }
 function renderCList(vm) {
@@ -764,6 +794,7 @@ function renderCList(vm) {
       e("div", { class: "cbody" },
         e("div", { style: "display:flex;gap:6px;flex-wrap:wrap;align-items:center" }, e("span", { class: "cat-pill" }, a.category || "其他"),
           fullOpen ? e("span", { class: "full-pill" }, "名额已满 · 活动未结束") : null,
+          Number(a.reward_enabled || 0) === 1 ? e("span", { class: "reward-pill" }, "🎁 奖励：" + (a.reward_name || "活动好礼")) : null,
           a.scope_type === "SITE" ? e("span", { class: "site-pill" }, "站点专属: " + (a.site_names || "")) : null,
           a.recurEnabled === 1 ? e("span", { class: "recur-pill" }, "周期活动") : null,
           Number(a.limit_enabled || 0) === 1 ? e("span", { class: "limit-pill" }, "限报 " + a.limit_max + " 次") : null,
@@ -866,6 +897,14 @@ function renderCDetail(vm) {
     e("p", { class: "qfb-desc" }, "名额已满，活动未结束，等待管理员是否补充名额或提前结束活动"),
     e("div", { class: "qfb-meta" }, "当前名额 " + qUsed + " / " + qTotal + "（剩余 0 席）" + (c.end_at ? " · 原定结束：" + vm.fmt(c.end_at) : "") + " · 管理员补充名额后本页将实时恢复报名"),
   ]) : null
+  const needShip = Number(c.reward_enabled || 0) === 1 && c.reward_type === "PHYSICAL"
+  const rewardBanner = Number(c.reward_enabled || 0) === 1 ? e("div", { class: "panel reward-detail-banner" }, [
+    e("div", { class: "rdb-text" }, [
+      e("div", { class: "rdb-title" }, "🎁 活动奖励：" + (c.reward_name || "惊喜好礼")),
+      e("div", { class: "rdb-desc" }, (c.reward_type === "PHYSICAL" ? "实物奖励 · 报名时需填写收件人、电话与省市区详细地址（邮编自动匹配）" : "虚拟奖励 · 发放后可在「我的奖励」中查看奖励内容") + " · 符合发放条件即可获得"),
+    ]),
+    e("button", { class: "btn sm line reward-mine-link", onClick: vm.openMyRewards }, "我的奖励 →"),
+  ]) : null
   const siteIneligible = isSite && (!vm.token || (vm.elig && !vm.elig.matched))
   let siteBanner = null
   if (isSite) {
@@ -948,9 +987,31 @@ function renderCDetail(vm) {
         f.type === "site_uid" ? e("div", { class: "site-uid-hint", style: "font-size:12px;color:" + (vm.siteUidOf(vm.profile, f.siteId) ? "#15803D" : "#B45309") + ";margin-top:5px;line-height:1.6" }, vm.siteUidOf(vm.profile, f.siteId) ? ("✓ 已自动带入您账号绑定的「" + (f.siteName || "对应站点") + "」用户ID（" + vm.siteUidOf(vm.profile, f.siteId) + "），如有误可直接修改") : ("未在账号中找到已绑定的「" + (f.siteName || "对应站点") + "」用户ID，请手动填写（可到个人中心绑定该站点）")) : null,
     ]))
     const regClosedNow = !!c.regClosed, regNotStartedNow = !!c.regNotStarted
+    const provs = vm.addressRegions || []
+    const pItem = provs.find((p) => p[0] === vm.ship.province)
+    const cityList = pItem ? (pItem[1] || []) : []
+    const cItem = cityList.find((c2) => c2[0] === vm.ship.city)
+    const distList = cItem ? (cItem[1] || []) : []
+    const optArr = (list, cur, placeholder) => [e("option", { value: "", key: "e_" + placeholder }, placeholder)].concat(list.map((item) => e("option", { value: String(item[0]), key: String(item[0]) }, String(item[0]))))
+    const shipWidget = needShip ? e("div", { class: "ship-block" }, [
+      e("h3", { style: "margin:14px 0 6px;font-size:15.5px" }, "收件信息（实物奖励必填）"),
+      e("p", { style: "font-size:12px;color:#6B7280;margin:0 0 10px;line-height:1.65" }, "用于实物奖励邮寄，敏感字段国密加密存储；邮编根据所选区县自动匹配，如有出入可手动修改。"),
+      e("div", { class: "fitem" }, [e("label", {}, "收件人姓名 *"), e("input", { class: "inp ship-receiver", value: vm.ship.receiver, onInput: (ev) => vm.ship.receiver = ev.target.value, placeholder: "请输入收件人姓名" })]),
+      e("div", { class: "fitem" }, [e("label", {}, "收件电话 *"), e("input", { class: "inp ship-phone", type: "tel", value: vm.ship.phone, onInput: (ev) => vm.ship.phone = ev.target.value, placeholder: "11 位收件手机号" })]),
+      e("div", { class: "fitem" }, [
+        e("label", {}, "省 / 市 / 区县 *"),
+        e("div", { class: "ship-3cols", style: "display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px" }, [
+          e("select", { class: "inp ship-province", value: vm.ship.province, onChange: (ev) => { vm.ship.province = ev.target.value; vm.ship.city = ""; vm.ship.district = ""; vm.ship.postalCode = "" } }, optArr(provs, vm.ship.province, "省/直辖市")),
+          e("select", { class: "inp ship-city", value: vm.ship.city, disabled: !vm.ship.province, onChange: (ev) => { vm.ship.city = ev.target.value; vm.ship.district = ""; vm.ship.postalCode = "" } }, optArr(cityList, vm.ship.city, "市")),
+          e("select", { class: "inp ship-district", value: vm.ship.district, disabled: !vm.ship.city, onChange: (ev) => { const dn = ev.target.value; vm.ship.district = dn; const hit = distList.find((d) => d[0] === dn); vm.ship.postalCode = hit ? String(hit[1]) : "" } }, optArr(distList, vm.ship.district, "区/县")),
+        ]),
+      ]),
+      e("div", { class: "fitem" }, [e("label", {}, "详细地址 *（街道、门牌号等）"), e("input", { class: "inp ship-detail", value: vm.ship.detail, onInput: (ev) => vm.ship.detail = ev.target.value, placeholder: "如：XX 街道 XX 路 XX 号 XX 室" })]),
+      e("div", { class: "fitem" }, [e("label", {}, "邮政编码 *（已按区县自动匹配，可修改）"), e("input", { class: "inp ship-postal", maxlength: 6, value: vm.ship.postalCode, onInput: (ev) => vm.ship.postalCode = ev.target.value.replace(/\D/g, ""), placeholder: "6 位邮编" })]),
+    ]) : null
     const canSubmit = !fullOpen && vm.formFields.length > 0 && vm.formState === "ok" && !siteIneligible && !regClosedNow && !regNotStartedNow
     const regWinNotice = (regClosedNow || regNotStartedNow) ? e("div", { class: "retry-box", style: "margin-bottom:12px" }, regNotStartedNow ? ("报名尚未开始，报名开始时间为 " + (c.reg_start_at ? vm.fmt(c.reg_start_at) : "待定")) : "报名已截止（截止时间 " + (c.reg_end_at ? vm.fmt(c.reg_end_at) : "—") + "）") : e("div", { style: "font-size:12.5px;color:#059669;background:#ECFDF5;border-radius:8px;padding:8px 10px;margin-bottom:10px" }, "报名开放中（距报名截止可在上方倒计时查看），报名成功后即可按规则提交凭证")
-    const kids = [e("h2", {}, "立即报名"), siteBanner, regWinNotice, canSubmit ? formBody : null]
+    const kids = [e("h2", {}, "立即报名"), siteBanner, regWinNotice, canSubmit ? formBody : null, canSubmit && needShip ? shipWidget : null]
     if (canSubmit) {
       kids.push(e("div", { class: "consent-box" },
         e("div", { class: "consent-row" }, [
@@ -988,9 +1049,46 @@ function renderCDetail(vm) {
     metaDiv, infoChips,
   ])
   return e("main", { class: "detail" }, [
-    e("button", { class: "back", onClick: vm.goList }, "← 返回活动列表"), banner, dhero, fullBanner, richPanel, renderMemberDocs(vm), renderVoucherPanel(vm), bodyPanel,
+    e("button", { class: "back", onClick: vm.goList }, "← 返回活动列表"), banner, dhero, rewardBanner, fullBanner, richPanel, renderMemberDocs(vm), renderVoucherPanel(vm), bodyPanel,
   ])
 }
+
+function renderCMyRewards(vm) {
+  const list = vm.myRewards || []
+  const head = e("div", { class: "panel" }, [
+    e("h2", { style: "margin-top:0" }, "🎁 我的奖励（" + list.length + "）"),
+    e("p", { style: "font-size:12.5px;color:#6B7280;margin:0;line-height:1.7" }, "展示您获得的虚拟奖励内容与实物奖励快递单号；有绑定邮箱的用户同时会收到邮件通知。在这里可查看您的专属兑换码与物流进度。"),
+    vm.myRewardsLoading ? e("p", { style: "color:#6B7280;margin:10px 0 0" }, "正在加载奖励…") : null,
+    vm.myRewardsMsg ? e("div", { class: "auth-ok", style: "margin-top:10px" }, "✓ " + vm.myRewardsMsg) : null,
+    !list.length && !vm.myRewardsLoading ? e("p", { style: "color:#8A90A0;text-align:center;padding:24px 0;margin:0" }, "您还没有获得奖励，参与带有「🎁 奖励」标识的活动并符合条件后，奖励会出现在这里。") : null,
+  ])
+  const cards = list.map((r) => {
+    const st = r.status === "SHIPPED" ? "已发货" : (r.status === "PENDING_SHIP" ? "待发货" : "已发放")
+    const kids = [
+      e("div", { style: "display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;margin-bottom:10px" }, [
+        e("div", {}, [e("div", { style: "font-size:16px;font-weight:700;color:#111827" }, "🎁 " + (r.rewardName || "奖励")), e("div", { style: "font-size:12.5px;color:#6B7280;margin-top:4px" }, "来源活动：" + (r.activityTitle || ""))]),
+        e("div", { style: "display:flex;gap:6px;align-items:center;flex-wrap:wrap" }, [e("span", { class: "reward-type-tag" }, r.rewardType === "PHYSICAL" ? "实物奖励" : "虚拟奖励"), e("span", { class: "status-pill" }, st)]),
+      ]),
+    ]
+    if (r.rewardType === "PHYSICAL") {
+      kids.push(e("div", { class: "my-track-box" }, r.trackingNo ? [e("span", {}, "快递单号："), e("b", { class: "mono reward-track-no" }, r.trackingNo), e("button", { class: "btn sm line copy-track-btn", style: "margin-left:8px", onClick: () => vm.copyRewardTrack(r.trackingNo) }, "复制")] : "快递单号：待管理员发货（发货后此处自动显示单号）"))
+      if (r.shippedAt) kids.push(e("div", { style: "font-size:12px;color:#6B7280;margin-top:6px" }, "发货时间：" + new Date(r.shippedAt).toLocaleString()))
+    } else {
+      kids.push(e("div", { class: "my-virtual-body rich-body", innerHTML: DOMPurify.sanitize(r.contentHtml || "<p>请查看奖励说明</p>") }))
+    }
+    kids.push(e("div", { style: "margin-top:12px;display:flex;gap:8px;flex-wrap:wrap" }, [
+      r.activityCode ? e("button", { class: "btn sm line", onClick: () => vm.openDetail({ code: r.activityCode }) }, "查看活动详情") : null,
+    ]))
+    return e("div", { class: "panel my-reward-card", key: "mr_" + r.id }, kids)
+  })
+  return e("main", { class: "detail my-rewards-page", style: "max-width:880px" }, [
+    e("div", { style: "display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap" }, [
+      e("button", { class: "back", style: "margin:0", onClick: vm.goAccount }, "← 返回个人中心"),
+      e("button", { class: "btn sm line", onClick: vm.loadMyRewards }, "刷新奖励"),
+    ]),
+    head,
+    ...cards,
+  ]) }
 
 function renderCMyRegs(vm) {
   const kids = [
@@ -1201,7 +1299,7 @@ function renderCAccount(vm) {
   const availSites = vm.sites.filter((s) => !boundIds.includes(String(s.id)))
   return e("main", { class: "detail", style: "max-width:720px" },
     e("div", { class: "panel" },
-      e("div", { class: "panel-h", style: "display:flex;justify-content:space-between;align-items:center" }, e("h2", { style: "margin:0" }, "我的账号"), e("button", { class: "btn sm line", onClick: vm.logout }, "退出登录")),
+      e("div", { class: "panel-h", style: "display:flex;justify-content:space-between;align-items:center" }, e("h2", { style: "margin:0" }, "我的账号"), e("div", { style: "display:flex;gap:8px;align-items:center" }, [e("button", { class: "btn sm line my-rewards-entry", onClick: vm.openMyRewards }, "🎁 我的奖励"), e("button", { class: "btn sm line", onClick: vm.logout }, "退出登录")])),
       !p ? e("p", {}, "正在加载账号信息…") : e("div", {},
         e("div", { class: "kv" }, e("span", {}, "登录手机号"), e("b", {}, p.phone || "未填写")),
         e("div", { class: "kv" }, e("span", {}, "登录邮箱"), e("b", {}, p.email || "未填写")))),

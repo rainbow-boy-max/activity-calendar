@@ -13,7 +13,7 @@ public class PublicActivityController {
   private final JdbcTemplate db;
   public PublicActivityController(JdbcTemplate db) { this.db = db; }
   private static final String SEL =
-      "SELECT code, title, summary, cover_url AS cover, location, category, category_id, scope_type, voucher_enabled, voucher_window, voucher_need_approved, recur_enabled, recur_interval, recur_unit, auto_next, session_minutes, rest_minutes, cycle_reg_mode, limit_enabled, limit_max, limit_scope, content_html AS content, " +
+      "SELECT code, title, summary, cover_url AS cover, location, category, category_id, scope_type, voucher_enabled, voucher_window, voucher_need_approved, reward_enabled, reward_type, reward_name, recur_enabled, recur_interval, recur_unit, auto_next, session_minutes, rest_minutes, cycle_reg_mode, limit_enabled, limit_max, limit_scope, content_html AS content, " +
       "(SELECT COALESCE(string_agg(s.name, '、' ORDER BY s.sort, s.id), '') FROM act_site_bind b JOIN site_def s ON s.id = b.site_id WHERE b.activity_id = act_activity.id) AS site_names, " +
       "(SELECT COALESCE(json_agg(b.site_id)::text, '[]') FROM act_site_bind b WHERE b.activity_id = act_activity.id) AS site_ids_json, " +
       "(SELECT count(*) FROM act_doc_bind db2 WHERE db2.activity_id = act_activity.id) AS member_doc_count,  quota_total, quota_used, " +

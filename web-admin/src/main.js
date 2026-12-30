@@ -245,10 +245,12 @@ const MENU_ICONS = {
   exports: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11M8 10l4 4 4-4"/><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>',
   oss: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18h10a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7 10.2 4 4 0 0 0 7 18z"/></svg>',
   audit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg>',
+  rewards: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8M12 8v13"/><path d="M12 8c-1.5-3.5-4-4.5-5.2-3.3C5.6 6 7.2 8 12 8zM12 8c1.5-3.5 4-4.5 5.2-3.3C18.4 6 16.8 8 12 8z"/></svg>',
+  notices: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3L10.5 13.5M21 3l-6.5 18-4-8-8-4z"/></svg>',
 }
 const MENU_GROUPS = [
   { label: "概览", items: [{ key: "dashboard", label: "工作台概览" }] },
-  { label: "活动运营", items: [{ key: "activities", label: "活动管理" }, { key: "registrations", label: "报名管理" }, { key: "formDesign", label: "表单库管理" }, { key: "vouchers", label: "活动凭证审核" }, { key: "docs", label: "专属文档库" }] },
+  { label: "活动运营", items: [{ key: "activities", label: "活动管理" }, { key: "registrations", label: "报名管理" }, { key: "formDesign", label: "表单库管理" }, { key: "vouchers", label: "活动凭证审核" }, { key: "rewards", label: "活动奖励发放" }, { key: "docs", label: "专属文档库" }, { key: "notices", label: "通知发送" }] },
   { label: "用户与站点", items: [{ key: "users", label: "用户与站点" }] },
   { label: "系统设置", items: [{ key: "siteInfo", label: "网站信息" }, { key: "authConfig", label: "登录态设置" }, { key: "msgSettings", label: "消息与验证" }, { key: "policies", label: "协议政策管理" }, { key: "oss", label: "存储与 OSS" }] },
   { label: "数据与安全", items: [{ key: "exports", label: "导出与审批" }, { key: "audit", label: "审计日志" }] },
@@ -642,6 +644,88 @@ const App = {
       fullIgnored.value = Object.assign({}, fullIgnored.value, { [String(a.id)]: true }); persistFullIgnored()
       toast("已选择暂不处理：活动将按原结束时间自动结束（可点「恢复已忽略提醒」找回提示）") }
     function restoreFullIgnored() { fullIgnored.value = {}; persistFullIgnored() }
+    // ===== 活动奖励发放 =====
+    const rewardActivityId = ref(""), rewardSource = ref("REG_APPROVED"), rewardCand = ref([]), rewardGrants = ref([]), rewardSel = ref([]), rewardActMeta = ref(null)
+    const rewardTpl = ref(""), rewardCodes = ref(""), rewardBusy = ref(""), rewardMsg = ref(""), rewardShipping = ref(null)
+    function rewardEligibleActs() { return (activities.value || []).filter((a) => Number(a.reward_enabled || 0) === 1) }
+    async function loadRewardData() {
+      rewardShipping.value = null; rewardSel.value = []
+      if (!rewardActivityId.value) { rewardCand.value = []; rewardGrants.value = []; rewardActMeta.value = null; return }
+      rewardActMeta.value = (activities.value || []).find((x) => String(x.id) === String(rewardActivityId.value)) || null
+      const [c, g] = await Promise.all([
+        api("/api/b/rewards/candidates?activityId=" + encodeURIComponent(rewardActivityId.value) + "&source=" + encodeURIComponent(rewardSource.value), "GET"),
+        api("/api/b/rewards/list?activityId=" + encodeURIComponent(rewardActivityId.value), "GET") ])
+      if (c.json.code === 0) { rewardCand.value = c.json.data.candidates || []; rewardActMeta.value = Object.assign({}, rewardActMeta.value || {}, { rewardType: c.json.data.rewardType, rewardName: c.json.data.rewardName }) }
+      else { rewardCand.value = []; toast(c.json.message || "加载待发放用户失败") }
+      rewardGrants.value = g.json.code === 0 ? (g.json.data || []) : []
+    }
+    function toggleRewardUser(uid) { const id = String(uid); rewardSel.value = rewardSel.value.includes(id) ? rewardSel.value.filter((x) => x !== id) : rewardSel.value.concat([id]) }
+    function toggleAllRewardUsers() {
+      const meta = rewardActMeta.value || {}, avail = rewardCand.value.filter((c) => !c.granted && (meta.rewardType !== "PHYSICAL" || c.hasShipping)).map((c) => String(c.userId))
+      rewardSel.value = avail.length && avail.every((id) => rewardSel.value.includes(id)) ? [] : avail
+    }
+    async function grantRewards() {
+      const meta = rewardActMeta.value || {}
+      const orderedIds = rewardCand.value.filter((c) => rewardSel.value.includes(String(c.userId))).map((c) => String(c.userId))
+      if (!orderedIds.length) { toast("请先勾选要发放的用户"); return }
+      if (meta.rewardType === "VIRTUAL" && !String(rewardTpl.value || "").trim()) { toast("请使用富文本填写虚拟奖励内容"); return }
+      rewardBusy.value = "1"; rewardMsg.value = ""
+      const r = await api("/api/b/rewards/grant", "POST", { activityId: rewardActivityId.value, source: rewardSource.value, userIds: orderedIds, contentTemplate: rewardTpl.value, codesText: rewardCodes.value })
+      rewardBusy.value = ""
+      if (r.json.code === 0) { rewardMsg.value = r.json.data.message || "发放完成"; toast(rewardMsg.value); rewardCodes.value = ""; await loadRewardData() }
+      else toast(r.json.message || "发放失败")
+    }
+    async function saveRewardTracking(g) {
+      const tr = prompt("请输入实物奖励快递单号（保存后将自动发送发货邮件通知）：", g.trackingNo || "")
+      if (tr === null) return
+      if (!tr.trim()) { toast("请输入快递单号"); return }
+      const r = await api("/api/b/rewards/tracking", "POST", { grantId: g.id, trackingNo: tr.trim() })
+      toast(r.json.code === 0 ? (r.json.data.message || "已保存") : (r.json.message || "保存失败"))
+      if (r.json.code === 0) await loadRewardData()
+    }
+    async function resendRewardNotice(g) {
+      const r = await api("/api/b/rewards/notify", "POST", { grantId: g.id })
+      toast(r.json.code === 0 ? (r.json.data.message || "奖励通知已重新发送") : (r.json.message || "重发失败"))
+      if (r.json.code === 0) await loadRewardData()
+    }
+    async function revealRewardShipping() {
+      if (!rewardSel.value.length) { toast("请先勾选要查看收件信息的用户"); return }
+      const r = await api("/api/b/rewards/shipping", "POST", { activityId: rewardActivityId.value, userIds: rewardSel.value })
+      if (r.json.code === 0) rewardShipping.value = r.json.data
+      else toast(r.json.message || "获取收件信息失败")
+    }
+    function closeRewardShipping() { rewardShipping.value = null }
+    function copyRewardShipText(it) {
+      const txt = (it.receiver || "") + " " + (it.phone || "") + " " + (it.address || "") + " " + (it.postalCode || "")
+      try { if (navigator.clipboard) navigator.clipboard.writeText(txt) } catch (e) {}
+      toast("已复制收件信息：" + txt)
+    }
+    // ===== 公告类通知手动发送 =====
+    const noticeScene = ref("NEW_ACTIVITY"), noticeActId = ref(""), noticeAudience = ref("SELECTED"), noticeUserSel = ref([]), noticePreview = ref(null), noticeBusy = ref(""), noticeMsg = ref("")
+    function noticeSceneChanged(sc) { noticeScene.value = sc; noticeAudience.value = sc === "NEW_ACTIVITY" ? "SELECTED" : "ACTIVITY_VALID"; noticePreview.value = null; noticeMsg.value = ""; noticeUserSel.value = [] }
+    function noticeAudienceChanged(v) { noticeAudience.value = v; noticePreview.value = null; noticeMsg.value = "" }
+    function toggleNoticeUser(uid) { const id = String(uid); noticeUserSel.value = noticeUserSel.value.includes(id) ? noticeUserSel.value.filter((x) => x !== id) : noticeUserSel.value.concat([id]); noticePreview.value = null }
+    function noticeEligibleUsers() { return (cusers.value || []).filter((u) => Number(u.status || 0) === 1 && u.email) }
+    function toggleAllNoticeUsers() { const avail = noticeEligibleUsers().map((u) => String(u.id)); noticeUserSel.value = avail.length && avail.every((id) => noticeUserSel.value.includes(id)) ? [] : avail; noticePreview.value = null }
+    async function previewNotice() {
+      if (!noticeActId.value) { toast("请先选择活动"); return }
+      if (noticeScene.value === "NEW_ACTIVITY" && !noticeUserSel.value.length) { toast("新活动通知请先勾选已绑定邮箱的用户"); return }
+      if (noticeAudience.value === "SELECTED" && !noticeUserSel.value.length) { toast("请先勾选要通知的用户"); return }
+      noticeMsg.value = ""
+      const r = await api("/api/b/notices/preview", "POST", { scene: noticeScene.value, activityId: noticeActId.value, audience: noticeAudience.value, userIds: noticeUserSel.value })
+      if (r.json.code === 0) noticePreview.value = r.json.data
+      else { noticePreview.value = null; toast(r.json.message || "预览失败") }
+    }
+    async function sendNoticeNow() {
+      if (!noticePreview.value) await previewNotice()
+      if (!noticePreview.value) return
+      if (!confirm("确认向 " + noticePreview.value.withEmail + " 位已绑定邮箱用户发送「" + noticePreview.value.subject + "」？未绑定邮箱的 " + noticePreview.value.noEmail + " 人将自动跳过。")) return
+      noticeBusy.value = "1"
+      const r = await api("/api/b/notices/send", "POST", { scene: noticeScene.value, activityId: noticeActId.value, audience: noticeAudience.value, userIds: noticeUserSel.value })
+      noticeBusy.value = ""
+      if (r.json.code === 0) { noticeMsg.value = r.json.data.message || "发送完成"; toast(noticeMsg.value); await previewNotice() }
+      else toast(r.json.message || "发送失败")
+    }
     async function loadFormLibs() { const r = await api("/api/b/form-lib", "GET"); if (r.json.code === 0) formLibs.value = r.json.data || [] }
     function formActOptions() {
       const map = new Map()
@@ -711,17 +795,19 @@ const App = {
       if (m === "users") { loadCusers(); loadSites(); loadCategories() }
       if (m === "docs") { loadDocLibs(); loadDocCats() }
       if (m === "vouchers") { loadVouchers(); loadActivities() }
+      if (m === "rewards") loadActivities().then(() => { const list = (activities.value || []).filter((a) => Number(a.reward_enabled || 0) === 1); if (!rewardActivityId.value || !list.some((a) => String(a.id) === String(rewardActivityId.value))) rewardActivityId.value = list.length ? String(list[0].id) : ""; loadRewardData() })
+      if (m === "notices") { loadActivities(); loadCusers(); noticePreview.value = null; noticeMsg.value = "" }
       if (m === "authConfig") loadAuthCfg()
       if (m === "msgSettings") { loadMsgCfg(); loadMsgTpls(); loadMsgTplMeta() }
       if (m === "policies") loadPolicies()
     }
     function parseSiteIdsArr(raw) { try { const arr = JSON.parse(raw || "[]"); return Array.isArray(arr) ? arr.map((x) => String(x)) : [] } catch (e) { return [] } }
     function newActivity() {
-      editingAct.value = { id: null, title: "", summary: "", categoryId: "", category: "其他", scopeType: "", siteIds: [], voucherEnabled: false, voucherFormId: null, voucherWindow: "AFTER_REG", voucherNeedApproved: false, voucherFormOpen: false, docIds: [], coverUrl: "", location: "", contentHtml: "", quota: 100, startAt: "", endAt: "", regStartAt: "", regEndAt: "", regEditEnabled: true, regEditMax: 1, voucherEditEnabled: true, voucherEditMax: 1, recurEnabled: false, cycleRegMode: "UNIFIED", sessionVal: 7, sessionUnit: "DAY", restVal: 0, restUnit: "DAY", recurInterval: 1, recurUnit: "DAY", autoNext: true, recurUntil: "", limitEnabled: false, limitMax: 1, limitScope: "CYCLE", field_count: 0, form_template_id: null, form_name: "" }
+      editingAct.value = { id: null, title: "", summary: "", categoryId: "", category: "其他", scopeType: "", siteIds: [], voucherEnabled: false, voucherFormId: null, voucherWindow: "AFTER_REG", voucherNeedApproved: false, voucherFormOpen: false, rewardEnabled: false, rewardType: "VIRTUAL", rewardName: "", docIds: [], coverUrl: "", location: "", contentHtml: "", quota: 100, startAt: "", endAt: "", regStartAt: "", regEndAt: "", regEditEnabled: true, regEditMax: 1, voucherEditEnabled: true, voucherEditMax: 1, recurEnabled: false, cycleRegMode: "UNIFIED", sessionVal: 7, sessionUnit: "DAY", restVal: 0, restUnit: "DAY", recurInterval: 1, recurUnit: "DAY", autoNext: true, recurUntil: "", limitEnabled: false, limitMax: 1, limitScope: "CYCLE", field_count: 0, form_template_id: null, form_name: "" }
       menu.value = "activityEdit"; drawerOpen.value = false; loadFormLibs(); loadCategories(); loadDocCats(); loadSites(); loadDocLibs()
     }
     function editActivity(a) {
-      editingAct.value = { id: a.id, title: a.title, summary: a.summary || "", categoryId: a.category_id ? String(a.category_id) : "", category: a.category || "其他", scopeType: a.scope_type || "PUBLIC", siteIds: parseSiteIdsArr(a.site_ids_json), voucherEnabled: Number(a.voucher_enabled || 0) === 1, voucherFormId: a.voucher_form_id ? String(a.voucher_form_id) : null, docIds: [], coverUrl: a.cover_url || "", location: a.location || "", contentHtml: a.content_html || "", quota: a.quota_total, startAt: toLocalInput(a.start_at), endAt: toLocalInput(a.end_at), regStartAt: toLocalInput(a.reg_start_at), regEndAt: toLocalInput(a.reg_end_at), voucherWindow: a.voucher_window || "AFTER_REG", voucherNeedApproved: Number(a.voucher_need_approved || 0) === 1, voucherFormOpen: false, regEditEnabled: Number(a.reg_edit_enabled == null ? 1 : a.reg_edit_enabled) === 1, regEditMax: Number(a.reg_edit_max || 1), voucherEditEnabled: Number(a.voucher_edit_enabled == null ? 1 : a.voucher_edit_enabled) === 1, voucherEditMax: Number(a.voucher_edit_max || 1), cycleRegMode: a.cycle_reg_mode || "UNIFIED", sessionVal: splitMinToValUnit(a.session_minutes, 7).val, sessionUnit: splitMinToValUnit(a.session_minutes, 7).unit, restVal: Number(a.rest_minutes || 0) / (splitMinToValUnit(a.rest_minutes, 1).unit === "DAY" ? 1440 : 60), restUnit: a.rest_minutes ? splitMinToValUnit(a.rest_minutes, 1).unit : "DAY", recurEnabled: Number(a.recur_enabled || 0) === 1, recurInterval: Number(a.recur_interval || 1), recurUnit: a.recur_unit || "DAY", autoNext: Number(a.auto_next == null ? 1 : a.auto_next) === 1, recurUntil: toLocalInput(a.recur_until), limitEnabled: Number(a.limit_enabled || 0) === 1, limitMax: Number(a.limit_max || 1), limitScope: a.limit_scope || "CYCLE", field_count: Number(a.field_count || 0), form_template_id: a.form_template_id ? String(a.form_template_id) : null, form_name: a.form_name || "" }
+      editingAct.value = { id: a.id, title: a.title, summary: a.summary || "", categoryId: a.category_id ? String(a.category_id) : "", category: a.category || "其他", scopeType: a.scope_type || "PUBLIC", siteIds: parseSiteIdsArr(a.site_ids_json), voucherEnabled: Number(a.voucher_enabled || 0) === 1, rewardEnabled: Number(a.reward_enabled || 0) === 1, rewardType: a.reward_type || "VIRTUAL", rewardName: a.reward_name || "", voucherFormId: a.voucher_form_id ? String(a.voucher_form_id) : null, docIds: [], coverUrl: a.cover_url || "", location: a.location || "", contentHtml: a.content_html || "", quota: a.quota_total, startAt: toLocalInput(a.start_at), endAt: toLocalInput(a.end_at), regStartAt: toLocalInput(a.reg_start_at), regEndAt: toLocalInput(a.reg_end_at), voucherWindow: a.voucher_window || "AFTER_REG", voucherNeedApproved: Number(a.voucher_need_approved || 0) === 1, voucherFormOpen: false, regEditEnabled: Number(a.reg_edit_enabled == null ? 1 : a.reg_edit_enabled) === 1, regEditMax: Number(a.reg_edit_max || 1), voucherEditEnabled: Number(a.voucher_edit_enabled == null ? 1 : a.voucher_edit_enabled) === 1, voucherEditMax: Number(a.voucher_edit_max || 1), cycleRegMode: a.cycle_reg_mode || "UNIFIED", sessionVal: splitMinToValUnit(a.session_minutes, 7).val, sessionUnit: splitMinToValUnit(a.session_minutes, 7).unit, restVal: Number(a.rest_minutes || 0) / (splitMinToValUnit(a.rest_minutes, 1).unit === "DAY" ? 1440 : 60), restUnit: a.rest_minutes ? splitMinToValUnit(a.rest_minutes, 1).unit : "DAY", recurEnabled: Number(a.recur_enabled || 0) === 1, recurInterval: Number(a.recur_interval || 1), recurUnit: a.recur_unit || "DAY", autoNext: Number(a.auto_next == null ? 1 : a.auto_next) === 1, recurUntil: toLocalInput(a.recur_until), limitEnabled: Number(a.limit_enabled || 0) === 1, limitMax: Number(a.limit_max || 1), limitScope: a.limit_scope || "CYCLE", field_count: Number(a.field_count || 0), form_template_id: a.form_template_id ? String(a.form_template_id) : null, form_name: a.form_name || "" }
       menu.value = "activityEdit"; drawerOpen.value = false
       loadFormLibs(); loadCategories(); loadDocCats(); loadSites(); loadDocLibs()
       api("/api/b/activities/" + a.id + "/member-docs", "GET").then((r) => { if (r.json.code === 0 && editingAct.value && String(editingAct.value.id) === String(a.id)) editingAct.value.docIds = (r.json.data || []).map((d) => String(d.id)) })
@@ -744,7 +830,9 @@ const App = {
       if (a.limitEnabled) { const lm = Number(a.limitMax); if (!(lm >= 1 && lm <= 1000)) { actMsg.value = "参与次数上限需为 1-1000 的整数"; savingAct.value = ""; return } }
       if (!(Number(a.regEditMax) >= 1 && Number(a.regEditMax) <= 20)) { actMsg.value = "报名信息最多可修改次数需为 1-20 的整数"; savingAct.value = ""; return }
       if (!(Number(a.voucherEditMax) >= 1 && Number(a.voucherEditMax) <= 20)) { actMsg.value = "凭证最多可修改次数需为 1-20 的整数"; savingAct.value = ""; return }
-      const payload = { title: a.title, summary: a.summary, categoryId: a.categoryId || null, category: a.category || "其他", scopeType: a.scopeType, siteIds: a.siteIds || [], voucherEnabled: !!a.voucherEnabled, voucherFormId: a.voucherFormId || null, formTemplateId: a.form_template_id || null, voucherWindow: a.voucherWindow || "AFTER_REG", voucherNeedApproved: !!a.voucherNeedApproved, coverUrl: a.coverUrl, location: a.location, contentHtml: a.contentHtml, quota: Number(a.quota) || 1, startAt: fromLocalInput(a.startAt), endAt: fromLocalInput(a.endAt), regStartAt: fromLocalInput(a.regStartAt), regEndAt: fromLocalInput(a.regEndAt), recurEnabled: !!a.recurEnabled, cycleRegMode: a.recurEnabled ? (a.cycleRegMode || "UNIFIED") : "UNIFIED", sessionMinutes: sessMin || 60, restMinutes: restMin, autoNext: a.autoNext !== false, regEditEnabled: a.regEditEnabled !== false, regEditMax: Number(a.regEditMax) || 1, voucherEditEnabled: a.voucherEditEnabled !== false, voucherEditMax: Number(a.voucherEditMax) || 1, recurUntil: null, limitEnabled: !!a.limitEnabled, limitMax: Number(a.limitMax) || 1, limitScope: a.limitScope || "CYCLE" }
+      if (a.rewardEnabled && (!a.rewardName || !String(a.rewardName).trim())) { actMsg.value = "已开启在本系统发放奖励，请填写奖励名称"; savingAct.value = ""; return }
+      if (a.rewardEnabled && String(a.rewardName || "").trim().length > 64) { actMsg.value = "奖励名称最多 64 个字"; savingAct.value = ""; return }
+      const payload = { title: a.title, summary: a.summary, categoryId: a.categoryId || null, category: a.category || "其他", scopeType: a.scopeType, siteIds: a.siteIds || [], voucherEnabled: !!a.voucherEnabled, voucherFormId: a.voucherFormId || null, formTemplateId: a.form_template_id || null, voucherWindow: a.voucherWindow || "AFTER_REG", voucherNeedApproved: !!a.voucherNeedApproved, rewardEnabled: !!a.rewardEnabled, rewardType: a.rewardType || "VIRTUAL", rewardName: String(a.rewardName || "").trim(), coverUrl: a.coverUrl, location: a.location, contentHtml: a.contentHtml, quota: Number(a.quota) || 1, startAt: fromLocalInput(a.startAt), endAt: fromLocalInput(a.endAt), regStartAt: fromLocalInput(a.regStartAt), regEndAt: fromLocalInput(a.regEndAt), recurEnabled: !!a.recurEnabled, cycleRegMode: a.recurEnabled ? (a.cycleRegMode || "UNIFIED") : "UNIFIED", sessionMinutes: sessMin || 60, restMinutes: restMin, autoNext: a.autoNext !== false, regEditEnabled: a.regEditEnabled !== false, regEditMax: Number(a.regEditMax) || 1, voucherEditEnabled: a.voucherEditEnabled !== false, voucherEditMax: Number(a.voucherEditMax) || 1, recurUntil: null, limitEnabled: !!a.limitEnabled, limitMax: Number(a.limitMax) || 1, limitScope: a.limitScope || "CYCLE" }
       const r = a.id ? await api("/api/b/activities/" + a.id, "PUT", payload) : await api("/api/b/activities", "POST", payload)
       if (r.json.code !== 0) { actMsg.value = r.json.message || "保存失败"; savingAct.value = ""; return }
       const saved = r.json.data
@@ -1040,7 +1128,7 @@ const App = {
       if (r.json.code === 0) { await loadActivities(); await loadFormLibs() } }
     onMounted(() => { if (token.value) fetchMe() })
     loadSiteInfo()
-    return { authed, fullIgnored, fullVisibleList, quotaModal, quotaBusy, openQuotaModal, closeQuotaModal, submitQuotaModal, confirmEndAct, ignoreFull, restoreFullIgnored, siteInfo, siteForm, siteSaving, loadSiteInfo, saveSiteInfo, uploadSiteLogo, menuCollapsed, toggleMenuGroup, step, username, password, otp, oldPw, newPw, mustChange, mfaSecret, mfaUri, qrSvg, busy, authMsg, me, menu, toastMsg, modal, toast,
+    return { authed, rewardActivityId, rewardSource, rewardCand, rewardGrants, rewardSel, rewardActMeta, rewardTpl, rewardCodes, rewardBusy, rewardMsg, rewardShipping, rewardEligibleActs, loadRewardData, toggleRewardUser, toggleAllRewardUsers, grantRewards, saveRewardTracking, resendRewardNotice, revealRewardShipping, closeRewardShipping, copyRewardShipText, noticeScene, noticeActId, noticeAudience, noticeUserSel, noticePreview, noticeBusy, noticeMsg, noticeSceneChanged, noticeAudienceChanged, toggleNoticeUser, noticeEligibleUsers, toggleAllNoticeUsers, previewNotice, sendNoticeNow, fullIgnored, fullVisibleList, quotaModal, quotaBusy, openQuotaModal, closeQuotaModal, submitQuotaModal, confirmEndAct, ignoreFull, restoreFullIgnored, siteInfo, siteForm, siteSaving, loadSiteInfo, saveSiteInfo, uploadSiteLogo, menuCollapsed, toggleMenuGroup, step, username, password, otp, oldPw, newPw, mustChange, mfaSecret, mfaUri, qrSvg, busy, authMsg, me, menu, toastMsg, modal, toast,
       doLogin, doMfa, doChangePw, doActivateMfa, doLogout, startEnrollFlow, switchMenu, activities, filteredActs, actFilter, actCatFilter, categories, catNew, addCategory, actSearch, actMsg, savingAct, editingAct,
       newActivity, editActivity, saveActivity, goFormDesign, transitionAct, regs, filteredRegs, regFilter, regActId, regShowDeleted, loadRegs, reviewReg, openReveal, modalData, revealForm, revealResult, submitReveal,
       formLibs, editingFormId, drawerOpen, bindAct, bindFormId, openBindForm, saveBindForm, bindCurrentEditorForm, createFormLib, editFormLib, copyFormLib, delFormLib, loadFormLibs, catModalOpen, catParentId, catOptionsIndented, catSorted, catDescIds, quickAddChild, renameCategoryNode, moveCategoryToRoot, delCategoryNode, sites, siteEditing, startSiteNew, startSiteEdit, saveSiteForm, delSite, cusers, loadCusers, loadSites, toggleCuser, userTab, docLibs, docDraft, newDoc, editDoc, saveDoc, delDoc, vouchers, filteredVouchers, vFilterStatus, vFilterAct, vShowDeleted, loadVouchers, reviewVoucher, toggleSiteId, toggleDocSel, editVoucherForm, editingFormBack,
@@ -1135,7 +1223,7 @@ function renderSiteInfo(vm) {
   ]) }
 
 function renderShell(vm) {
-  const titles = { dashboard: "工作台概览", siteInfo: "网站信息", activities: "活动管理", activityEdit: vm.editingAct && vm.editingAct.id ? "编辑活动" : "新建活动", registrations: "报名管理", formDesign: vm.editingFormId ? "编辑共享表单" : "表单库管理", users: "用户管理与站点配置", docs: "报名专属文档库", vouchers: "活动凭证收集与审核", exports: "数据导出与双人复核", oss: "对象存储（OSS）配置", authConfig: "登录态有效期设置", msgSettings: "消息通道、模板与验证设置", policies: "协议政策管理（用户协议 / 隐私政策 / 报名协议）", audit: "安全审计日志" }
+  const titles = { dashboard: "工作台概览", siteInfo: "网站信息", rewards: "活动奖励发放", notices: "通知发送", activities: "活动管理", activityEdit: vm.editingAct && vm.editingAct.id ? "编辑活动" : "新建活动", registrations: "报名管理", formDesign: vm.editingFormId ? "编辑共享表单" : "表单库管理", users: "用户管理与站点配置", docs: "报名专属文档库", vouchers: "活动凭证收集与审核", exports: "数据导出与双人复核", oss: "对象存储（OSS）配置", authConfig: "登录态有效期设置", msgSettings: "消息通道、模板与验证设置", policies: "协议政策管理（用户协议 / 隐私政策 / 报名协议）", audit: "安全审计日志" }
   let view
   switch (vm.menu) {
     case "dashboard": view = renderDashboard(vm); break
@@ -1156,6 +1244,8 @@ function renderShell(vm) {
     case "policies": view = renderPoliciesAdmin(vm); break
     case "exports": view = renderExports(vm); break
     case "oss": view = renderOss(vm); break
+    case "rewards": view = renderRewardsAdmin(vm); break
+    case "notices": view = renderNoticesAdmin(vm); break
     case "audit": view = renderAudit(vm); break
   }
   const menuItem = (it) => {
@@ -1312,6 +1402,160 @@ function renderQuotaModal(vm) {
       ]),
     ]))
 }
+function renderRewardsAdmin(vm) {
+  const acts = vm.rewardEligibleActs ? vm.rewardEligibleActs() : []
+  const meta = vm.rewardActMeta || {}
+  const isPhys = meta.rewardType === "PHYSICAL"
+  const sel = vm.rewardSel || []
+  const cand = vm.rewardCand || []
+  const grants = vm.rewardGrants || []
+  const available = cand.filter((c) => !c.granted && (!isPhys || c.hasShipping))
+  const allSelected = available.length > 0 && available.every((c) => sel.includes(String(c.userId)))
+  return e("div", { class: "reward-admin-root" }, [
+    e("div", { class: "panel" }, [
+      e("div", { class: "panel-h" }, [e("h3", { style: "margin:0" }, "活动奖励发放"), e("button", { class: "btn sm line", onClick: vm.loadRewardData }, "刷新")]),
+      e("p", { style: "font-size:12.5px;color:#5A5F6B;line-height:1.75;margin:0 0 10px" }, "从「报名审核通过」或「凭证审核通过」的用户中选择发放对象。虚拟奖励用富文本编辑内容（支持 {{code}} 占位 + 批量粘贴一人一码，每行一个按勾选顺序对应）；实物奖励展示并复制收件信息（查看写审计），发货时只需填写快递单号，用户端「我的奖励」可查看物流单号。发放成功会自动发送奖励通知邮件（用户未绑定邮箱或通道关闭则跳过）。"),
+      e("div", { style: "display:flex;gap:10px;align-items:center;flex-wrap:wrap" }, [
+        e("span", { style: "font-size:12.5px;color:#6B7280" }, "选择活动（已开启奖励）："),
+        e("select", { class: "inp reward-act-sel", style: "width:auto;max-width:380px;padding:7px 10px", value: vm.rewardActivityId || "", onChange: (ev) => { vm.rewardActivityId = ev.target.value; vm.loadRewardData() } },
+          [e("option", { value: "" }, "请选择活动")].concat(acts.map((a) => e("option", { value: String(a.id), key: String(a.id) }, a.title + "（" + (a.reward_type === "PHYSICAL" ? "实物奖励" : "虚拟奖励") + "：" + (a.reward_name || "") + "）")))),
+        e("span", { style: "font-size:12.5px;color:#6B7280" }, "发放对象来源："),
+        e("select", { class: "inp reward-source-sel", style: "width:auto;padding:7px 10px", value: vm.rewardSource, onChange: (ev) => { vm.rewardSource = ev.target.value; vm.loadRewardData() } }, [
+          e("option", { value: "REG_APPROVED" }, "报名审核通过的用户"),
+          e("option", { value: "VOUCHER_APPROVED" }, "凭证审核通过的用户"),
+        ]),
+      ]),
+      !acts.length ? e("div", { class: "empty", style: "margin-top:12px" }, "还没有开启奖励的活动。请先到「活动管理 → 编辑活动 → 活动奖励设置」中勾选「在本系统发放奖励」，选择虚拟或实物奖励并填写奖励名称。") : null,
+    ]),
+    ...(vm.rewardActivityId && meta && meta.id ? [
+      e("div", { class: "panel reward-meta-panel" }, [
+        e("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" }, [
+          e("b", { style: "font-size:15px" }, meta.title || ""),
+          e("span", { class: "reward-type-pill " + (isPhys ? "phys" : "virt") }, (isPhys ? "实物奖励" : "虚拟奖励") + "：" + (meta.rewardName || "")),
+          e("span", { class: "ag-sub" }, "待发放 " + available.length + " 人 · 已发放 " + grants.length + " 人"),
+        ]),
+      ]),
+      e("div", { class: "panel reward-cand-panel" }, [
+        e("div", { class: "panel-h" }, [
+          e("h3", { style: "margin:0" }, "可发放用户（" + (vm.rewardSource === "VOUCHER_APPROVED" ? "凭证审核通过" : "报名审核通过") + "）"),
+          e("div", { class: "ops", style: "display:flex;gap:8px;flex-wrap:wrap;align-items:center" }, [
+            e("label", { style: "display:flex;align-items:center;gap:5px;font-size:12.5px;cursor:pointer" }, [e("input", { type: "checkbox", class: "reward-all-cb", checked: allSelected, disabled: !available.length, onChange: vm.toggleAllRewardUsers }), " 全选可发放（" + available.length + "）"]),
+            isPhys ? e("button", { type: "button", class: "btn sm line reward-reveal-ship-btn", disabled: !sel.length, onClick: vm.revealRewardShipping }, "查看/复制收件信息（写审计）") : null,
+          ]),
+        ]),
+        cand.length ? e("div", { class: "reward-cand-list" }, cand.map((c) => {
+          const id = String(c.userId)
+          const disabled = c.granted || (isPhys && !c.hasShipping)
+          return e("label", { class: "reward-cand-row" + (c.granted ? " granted" : "") + (sel.includes(id) ? " selected" : ""), key: "r_c_" + id, "data-user-id": id }, [
+            e("input", { type: "checkbox", class: "rw-cand-cb", checked: sel.includes(id), disabled, onChange: () => vm.toggleRewardUser(id) }),
+            e("div", { class: "reward-cand-main" }, [
+              e("div", {}, [e("b", {}, c.name || "用户"), e("span", { class: "ag-sub", style: "margin-left:8px" }, c.phone || ""), e("span", { class: "ag-sub", style: "margin-left:8px" }, c.emailMasked || "未绑定邮箱")]),
+              isPhys ? e("div", { class: "reward-cand-sub" }, c.hasShipping ? ("收件：" + c.shippingBrief) : "未填写收件信息（无法发放实物奖励）") : null,
+            ]),
+            e("div", { class: "reward-cand-state" }, c.granted ? e("span", { class: "pill APPROVED" }, "已发放" + (c.trackingNo ? " · " + c.trackingNo : "")) : e("span", { class: "pill PENDING" }, "待发放")),
+          ])
+        })) : e("div", { class: "empty" }, vm.rewardSource === "VOUCHER_APPROVED" ? "该活动暂无凭证审核通过的用户" : "该活动暂无报名审核通过的用户"),
+      ]),
+      e("div", { class: "panel reward-grant-panel" }, [
+        e("h3", { style: "margin-top:0" }, isPhys ? "发放实物奖励" : "编辑并发放虚拟奖励"),
+        isPhys ? e("p", { style: "font-size:13px;color:#5A5F6B;line-height:1.8;margin:0 0 10px" }, "勾选上方用户后点击「发放奖励」即创建实物奖励发放记录（待发货），系统会标记已获得实物奖励并发送奖励通知邮件；随后在下方已发放列表中填写快递单号，保存后自动标记已发货并发送含单号的发货邮件。发货前请先点击上方「查看/复制收件信息（写审计）」获取收件人、电话与地址。")
+        : e("div", {}, [
+            e("p", { style: "font-size:12.5px;color:#5A5F6B;line-height:1.75;margin:0 0 8px" }, "富文本内容会按每位用户单独保存并显示在 C 端「我的奖励」中；如需一人一码，请在内容中加入 {{code}} 占位符，并在下方按上方勾选顺序每行粘贴一个兑换码（人数需一致）；不加 {{code}} 则所有人收到同一份内容。"),
+            h(RichEditor, { key: "reward_tpl_editor", modelValue: vm.rewardTpl, "onUpdate:modelValue": (v) => { vm.rewardTpl = v } }),
+            e("div", { style: "margin-top:10px" }, [
+              e("label", { class: "lbl" }, "一人一码兑换码（选填；仅当模板包含 {{code}} 时填写）"),
+              e("textarea", { class: "inp reward-codes-ta", rows: 4, style: "font-family:monospace", value: vm.rewardCodes, onInput: (ev) => vm.rewardCodes = ev.target.value, placeholder: "每行一个兑换码，按上方勾选顺序一一对应；例如：\nACCAFE-0001\nACCAFE-0002" }),
+            ]),
+          ]),
+        e("div", { style: "margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap" }, [
+          e("button", { type: "button", class: "btn reward-grant-btn", disabled: !!vm.rewardBusy || !sel.length, onClick: vm.grantRewards }, vm.rewardBusy ? "发放中…" : "发放奖励给选中用户（" + sel.length + "）"),
+          vm.rewardMsg ? e("span", { class: "auth-ok reward-msg", style: "font-size:12.5px;color:#15803D" }, "✓ " + vm.rewardMsg) : null,
+        ]),
+      ]),
+      vm.rewardShipping ? e("div", { class: "panel reward-shipping-panel" }, [
+        e("div", { class: "panel-h" }, [e("h3", { style: "margin:0" }, "收件信息（已写入审计日志）"), e("button", { type: "button", class: "btn sm line reward-ship-close-btn", onClick: vm.closeRewardShipping }, "关闭")]),
+        e("p", { style: "font-size:12.5px;color:#6B7280;margin:0 0 8px" }, "以下为本次查看的完整收件信息（敏感信息，请勿外传）；可逐条复制后粘贴到快递下单页面。"),
+        (vm.rewardShipping.items || []).map((it) => e("div", { class: "reward-ship-item", key: "rsh_" + it.userId }, [
+          e("div", { class: "reward-ship-info" }, [
+            e("div", {}, [e("b", {}, it.receiver || "—"), e("span", { style: "margin-left:10px;font-family:monospace" }, it.phone || "")]),
+            e("div", { style: "font-size:13px;color:#4B5563;line-height:1.7" }, (it.address || "") + "　邮编：" + (it.postalCode || "")),
+          ]),
+          e("button", { type: "button", class: "btn sm line reward-ship-copy-btn", onClick: () => vm.copyRewardShipText(it) }, "复制收件信息"),
+        ])),
+      ]) : null,
+      e("div", { class: "panel reward-grants-panel" }, [
+        e("div", { class: "panel-h" }, [e("h3", { style: "margin:0" }, "已发放列表（" + grants.length + "）"), e("button", { class: "btn sm line", onClick: vm.loadRewardData }, "刷新")]),
+        grants.length ? e("div", { class: "tbl-wrap" }, e("table", { class: "tbl reward-grants-table" }, [
+          e("thead", {}, e("tr", {}, ["用户", "联系方式", "奖励", "虚拟内容/快递单号", "状态", "邮件", "操作"].map((h) => e("th", { key: h }, h)))),
+          e("tbody", {}, grants.map((g) => e("tr", { key: "rg_" + g.id, class: "reward-grant-row", "data-grant-id": String(g.id) }, [
+            e("td", {}, g.userName || "用户"),
+            e("td", { style: "font-size:12px" }, g.emailMasked || "—"),
+            e("td", {}, (g.rewardType === "PHYSICAL" ? "实物 · " : "虚拟 · ") + (g.rewardName || "")),
+            e("td", {}, g.rewardType === "VIRTUAL"
+              ? e("div", {}, [e("span", { class: "mono", style: "font-size:12px;color:#5B21B6" }, g.code ? ("兑换码 " + g.code) : "统一内容已发放")])
+              : e("div", { style: "display:flex;gap:6px;align-items:center;flex-wrap:wrap" }, [
+                  e("input", { class: "inp rw-tracking-inp", style: "width:180px;padding:5px 8px;font-size:12px", value: g.trackingNo || "", placeholder: "填写快递单号", onInput: (ev) => g.trackingNo = ev.target.value }),
+                  e("button", { type: "button", class: "btn sm line rw-tracking-save-btn", onClick: () => vm.saveRewardTracking(g) }, g.trackingNo ? "更新单号" : "保存单号"),
+                ])),
+            e("td", {}, e("span", { class: "pill " + (g.status === "SHIPPED" ? "APPROVED" : "PENDING") }, g.status === "SHIPPED" ? "已发货" : (g.status === "PENDING_SHIP" ? "待发货" : "已发放"))),
+            e("td", { style: "font-size:12px;color:" + (g.emailed ? "#16A34A" : "#9CA3AF") }, g.emailed ? "已发送" : "未发送"),
+            e("td", {}, e("button", { type: "button", class: "btn sm line rw-resend-btn", onClick: () => vm.resendRewardNotice(g) }, "重发通知")),
+          ]))),
+        ])) : e("div", { class: "empty" }, "该活动还没有发放过奖励"),
+      ]),
+    ] : [])
+  ]) }
+
+function renderNoticesAdmin(vm) {
+  const scenes = [["NEW_ACTIVITY", "新活动上线"], ["QUOTA_ADDED", "名额补充"], ["ACTIVITY_END", "活动结束"], ["ACTIVITY_START", "活动开始（手动补发）"]]
+  const sc = vm.noticeScene || "NEW_ACTIVITY"
+  const needUsers = sc === "NEW_ACTIVITY" || vm.noticeAudience === "SELECTED"
+  const users = vm.noticeEligibleUsers ? vm.noticeEligibleUsers() : []
+  const usel = vm.noticeUserSel || []
+  const pv = vm.noticePreview
+  const audOpts = sc === "NEW_ACTIVITY" ? [["SELECTED", "手动选择已绑定邮箱的用户"]]
+    : sc === "QUOTA_ADDED" ? [["ACTIVITY_VALID", "该活动有效报名用户（排除已取消/已驳回）"], ["ACTIVITY_CANCELLED", "该活动曾取消 / 被驳回的报名用户（可通知重新报名）"], ["SELECTED", "手动选择已绑定邮箱的用户"]]
+    : [["ACTIVITY_VALID", "该活动有效报名用户（排除已取消/已驳回）"], ["SELECTED", "手动选择已绑定邮箱的用户"]]
+  return e("div", { class: "notice-admin-root" }, [
+    e("div", { class: "panel" }, [
+      e("h3", { style: "margin-top:0" }, "公告类通知发送（手动触发）"),
+      e("p", { style: "font-size:12.5px;color:#5A5F6B;line-height:1.8;margin:0 0 10px" }, "报名审核、凭证审核、活动开始、奖励发放已自动发送邮件；本页用于新活动上线、名额补充、活动结束等公告类通知。先预览收件人与邮件效果，确认后再发送；每次发送都会写入通知发送记录。模板可在「消息与验证 → 消息模板管理」中编辑。"),
+      e("div", { class: "capsules notice-scene-btns" }, scenes.map(([k, l]) => e("button", { class: "capsule notice-scene-btn" + (sc === k ? " on" : ""), key: "nsc_" + k, onClick: () => vm.noticeSceneChanged(k) }, l))),
+      e("div", { style: "display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0" }, [
+        e("span", { style: "font-size:12.5px;color:#6B7280" }, "选择活动："),
+        e("select", { class: "inp notice-act-sel", style: "width:auto;max-width:360px;padding:7px 10px", value: vm.noticeActId || "", onChange: (ev) => { vm.noticeActId = ev.target.value; vm.noticePreview = null } },
+          [e("option", { value: "" }, "请选择活动")].concat((vm.activities || []).map((a) => e("option", { value: String(a.id), key: String(a.id) }, a.title + "（" + actStatusLabel(a.status, false) + "）")))),
+        e("span", { style: "font-size:12.5px;color:#6B7280" }, "收件人范围："),
+        e("select", { class: "inp notice-audience-sel", style: "width:auto;max-width:340px;padding:7px 10px", value: vm.noticeAudience, disabled: sc === "NEW_ACTIVITY", onChange: (ev) => vm.noticeAudienceChanged(ev.target.value) }, audOpts.map(([v, l]) => e("option", { value: v, key: v }, l))),
+      ]),
+      needUsers ? e("div", { class: "notice-user-picker" }, [
+        e("div", { style: "display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px" }, [
+          e("span", { style: "font-size:12.5px;color:#374151;font-weight:600" }, "勾选已绑定邮箱的用户（" + users.length + " 人可选，已选 " + usel.length + " 人）"),
+          e("label", { style: "display:flex;align-items:center;gap:5px;font-size:12.5px;cursor:pointer" }, [e("input", { type: "checkbox", class: "notice-all-users-cb", checked: users.length > 0 && users.every((u) => usel.includes(String(u.id))), disabled: !users.length, onChange: vm.toggleAllNoticeUsers }), " 全选/取消"]),
+        ]),
+        users.length ? e("div", { class: "notice-user-list" }, users.map((u) => {
+          const id = String(u.id)
+          const nm = (u.extra && u.extra.nickname) || ("用户 " + id.slice(-6))
+          return e("label", { class: "notice-user-row", key: "nu_" + id, "data-user-id": id }, [
+            e("input", { type: "checkbox", class: "notice-user-cb", checked: usel.includes(id), onChange: () => vm.toggleNoticeUser(id) }),
+            e("span", {}, nm), e("span", { class: "ag-sub", style: "margin-left:6px" }, u.email || ""), e("span", { class: "ag-sub", style: "margin-left:6px" }, u.phone || ""),
+          ])
+        })) : e("div", { class: "empty" }, "暂无已绑定邮箱的用户（可先加载或让用户绑定邮箱）"),
+      ]) : null,
+      e("div", { style: "margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap" }, [
+        e("button", { type: "button", class: "btn line notice-preview-btn", onClick: vm.previewNotice }, "预览收件人与邮件效果"),
+        e("button", { type: "button", class: "btn notice-send-btn", disabled: !!vm.noticeBusy || !vm.noticeActId, onClick: vm.sendNoticeNow }, vm.noticeBusy ? "发送中…" : "确认并发送通知"),
+        vm.noticeMsg ? e("span", { class: "notice-msg", style: "font-size:12.5px;color:#15803D" }, "✓ " + vm.noticeMsg) : null,
+      ]),
+    ]),
+    pv ? e("div", { class: "panel notice-preview-panel" }, [
+      e("div", { class: "panel-h" }, [e("h3", { style: "margin:0" }, "邮件预览 · " + (scenes.find((x) => x[0] === pv.scene) || ["", pv.scene])[1]), e("span", { class: "ag-sub" }, "收件人 " + pv.total + " 人 · 有邮箱 " + pv.withEmail + " 人 · 无邮箱将跳过 " + pv.noEmail + " 人")]),
+      e("div", { class: "tpl-preview-subject" }, "邮件标题：" + (pv.subject || "")),
+      pv.recipients && pv.recipients.length ? e("div", { class: "notice-recipients-chips" }, pv.recipients.slice(0, 60).map((r) => e("span", { class: "notice-recipient-chip" + (r.hasEmail ? "" : " no-mail"), key: "nr_" + r.userId }, r.name + (r.hasEmail ? "（" + r.emailMasked + "）" : "（无邮箱，将跳过）"))).concat(pv.recipients.length > 60 ? [e("span", { class: "ag-sub" }, "… 共 " + pv.recipients.length + " 人")] : [])) : null,
+      e("div", { class: "tpl-email-preview-wrap" }, e("div", { class: "tpl-email-preview notice-preview-html", innerHTML: pv.html || "" })),
+    ]) : null,
+  ]) }
+
 function renderDashboard(vm) {
   const acts = vm.activities || [], regs = vm.regs || [], vs = vm.vouchers || []
   const gCount = { soon: 0, ongoing: 0, upcoming: 0, done: 0, unpub: 0, draft: 0 }
@@ -1445,6 +1689,7 @@ function renderActivities(vm) {
         e("div", { class: "agc-meta agc-time-line" }, (tsX.recur ? "整场区间：" : "活动时间：") + fmtLocal(a.start_at) + " 至 " + (a.end_at ? fmtLocal(a.end_at) : "—")),
         tsX.recur ? e("div", { class: "agc-meta", style: "color:#2F5BEA" }, "第 " + noX + " 期时段：" + fmtLocal(new Date(tsX.curS).toISOString()) + " 至 " + fmtLocal(new Date(tsX.curE).toISOString())) : null,
         e("div", { class: "agc-meta", style: isFullActiveAct(a) ? "color:#D97706;font-weight:600" : "" }, "名额：" + a.quota_used + "/" + a.quota_total + (isFullActiveAct(a) ? "（已满）" : "")),
+        Number(a.reward_enabled || 0) === 1 ? e("div", { class: "agc-meta", style: "color:#7C3AED;font-weight:600" }, "🎁 奖励：" + (a.reward_name || "未命名") + "（" + (a.reward_type === "PHYSICAL" ? "实物" : "虚拟") + "）") : null,
         e("div", { class: "agc-remain", style: ri.cls }, ri.text),
         ri.sub ? e("div", { class: "agc-meta", style: "color:#059669;font-size:12px" }, ri.sub) : null,
         isFullActiveAct(a) ? (vm.fullIgnored && vm.fullIgnored[String(a.id)]
@@ -1593,6 +1838,24 @@ function renderActivityEdit(vm) {
       a.form_name = f ? f.name : ""; a.field_count = f ? Number(f.field_count || 0) : 0
     } }, formOpts),
     e("div", { style: "font-size:12px;color:#8A90A0;margin-top:6px;line-height:1.6" }, a.id ? "更换后立即生效；同一表单可被多个活动共用，需要独立字段请先在表单库复制一份。" : "同一个表单可被多个活动共用；需要独立字段时可先保存活动，再到「表单库管理」复制表单。"))
+  const rewardCard = e("div", { class: "panel reward-config-card" }, [
+    e("h3", { style: "margin-top:0" }, "活动奖励设置"),
+    e("p", { style: "font-size:12.5px;color:#5A5F6B;line-height:1.7;margin:0 0 10px" }, "开启后奖励名称会显示在活动首页卡片与活动详情页；奖励发放请到后台「活动奖励发放」中操作。"),
+    e("label", { class: "scope-opt" }, [
+      e("input", { type: "checkbox", class: "reward-enabled-cb", checked: !!a.rewardEnabled, onChange: (ev) => a.rewardEnabled = ev.target.checked }),
+      e("b", {}, "在本系统发放奖励"),
+    ]),
+    a.rewardEnabled ? e("div", { style: "margin-top:8px" }, [
+      e("label", { class: "lbl" }, "奖励类型"),
+      e("select", { class: "inp reward-type-sel", value: a.rewardType || "VIRTUAL", onChange: (ev) => a.rewardType = ev.target.value }, [
+        e("option", { value: "VIRTUAL" }, "虚拟奖励（后台用富文本编辑内容，可设置一人一码 {{code}}）"),
+        e("option", { value: "PHYSICAL" }, "实物奖励（报名时必填收件信息，后台发货只需上传快递单号）"),
+      ]),
+      e("label", { class: "lbl" }, "奖励名称 *（显示在活动首页卡片与活动详情）"),
+      e("input", { class: "inp reward-name-inp", maxlength: 64, value: a.rewardName || "", onInput: (ev) => a.rewardName = ev.target.value, placeholder: "例如：春日限定咖啡礼盒 / 5 元额度卡" }),
+      e("div", { style: "font-size:12px;color:#8A90A0;margin-top:6px;line-height:1.7" }, a.rewardType === "PHYSICAL" ? "选择实物奖励后，C 端报名页会自动增加必填「收件信息」区块（收件人、收件电话、省市区县三级联动、详细地址、邮编自动匹配可修改）；收件信息加密存储，后台发货时填写快递单号即可，用户可在「我的奖励」查看物流单号。" : "选择虚拟奖励后，在「活动奖励发放」中可用富文本撰写奖励内容；支持 {{code}} 占位符 + 批量粘贴一人一码（每行一个，按勾选顺序对应）；用户可在个人中心「我的奖励」查看，并会收到奖励发放邮件。"),
+    ]) : null,
+  ])
   const ruleCard = e("div", { class: "panel" }, [
     e("h3", { style: "margin-top:0" }, "周期活动与参与次数限制"),
     e("label", { class: "scope-opt" }, [
@@ -1672,7 +1935,7 @@ function renderActivityEdit(vm) {
           e("div", { class: "upload-hint", style: "margin-top:-4px" }, "想更快？也可以使用图床/对象存储的 https 图片直链（如阿里云 OSS、腾讯云 COS、sm.ms 等）：把链接粘贴到上方输入框后点「使用图床链接」，C 端会直接加载这张外链图片，无需上传大文件。"),
           e("label", { class: "lbl" }, "活动公开图文介绍（富文本，支持直接粘贴图片）"),
           h(RichEditor, { modelValue: a.contentHtml, "onUpdate:modelValue": (v) => a.contentHtml = v })),
-        voucherCard, editRuleCard, docCard, formCard),
+        voucherCard, rewardCard, editRuleCard, docCard, formCard),
       e("div", {},
         scopeCard, ruleCard,
         e("div", { class: "panel" },

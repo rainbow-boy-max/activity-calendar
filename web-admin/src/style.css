@@ -363,3 +363,28 @@ input[type=checkbox]{width:18px;height:18px;accent-color:#2F5BEA}
 .tpl-preview-loading{position:absolute;top:8px;right:10px;z-index:2;background:rgba(255,255,255,.92);color:#6B7280;font-size:11px;padding:3px 8px;border-radius:8px;border:1px solid #E5E7EB}
 .tpl-sms-card{max-width:860px}
 @media(max-width:1200px){.tpl-grid{grid-template-columns:1fr}}
+
+/* 活动奖励发放 & 通知发送 */
+.reward-type-pill{font-size:12px;font-weight:700;border-radius:999px;padding:3px 10px}
+.reward-type-pill.virt{background:#F5F3FF;color:#6D28D9}
+.reward-type-pill.phys{background:#ECFDF5;color:#047857}
+.reward-cand-list{display:flex;flex-direction:column;gap:6px;max-height:420px;overflow:auto}
+.reward-cand-row{display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid #EEF0F4;border-radius:10px;background:#fff;cursor:pointer}
+.reward-cand-row.selected{border-color:#2F5BEA;background:#F5F8FF}
+.reward-cand-row.granted{background:#FAFAFB;color:#9CA3AF;cursor:default}
+.reward-cand-main{flex:1;min-width:0;font-size:13.5px}
+.reward-cand-sub{font-size:12px;color:#6B7280;margin-top:3px;line-height:1.6}
+.reward-cand-state{flex-shrink:0}
+.reward-grants-panel .tbl-wrap{overflow-x:auto}
+.reward-grants-table{width:100%;font-size:13px}
+.reward-grants-table td,.reward-grants-table th{vertical-align:middle}
+.reward-ship-item{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border:1px solid #FDE68A;background:#FFFBEB;border-radius:10px;margin-top:8px}
+.reward-ship-info{flex:1;min-width:240px;font-size:13.5px}
+.reward-config-card .reward-name-inp{margin-bottom:4px}
+.notice-user-picker{background:#F8FAFC;border:1px solid #EEF0F4;border-radius:10px;padding:10px 12px;margin-top:8px}
+.notice-user-list{display:flex;flex-direction:column;gap:4px;max-height:260px;overflow:auto}
+.notice-user-row{display:flex;align-items:center;gap:6px;font-size:13px;padding:5px 6px;border-radius:6px;cursor:pointer}
+.notice-user-row:hover{background:#EEF4FF}
+.notice-recipients-chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.notice-recipient-chip{font-size:11.5px;background:#EFF6FF;color:#1D4ED8;border-radius:999px;padding:2px 8px}
+.notice-recipient-chip.no-mail{background:#F3F4F6;color:#6B7280}

@@ -33,6 +33,13 @@ public class ActivityAdminController {
     return "头图链接必须为 https:// 开头的图床图片直链（可先上传到本站图床，或粘贴外链）";
   }
 
+  private static String rewardErr(boolean enabled, String type, String name) {
+    if (!enabled) return null;
+    if (!"VIRTUAL".equals(type) && !"PHYSICAL".equals(type)) return "奖励类型仅支持虚拟奖励（VIRTUAL）或实物奖励（PHYSICAL）";
+    if (name == null || name.isBlank() || name.length() > 64) return "请填写奖励名称（1-64 个字）";
+    return null; }
+  private static boolean boolVal(Object o) { return Boolean.TRUE.equals(o) || "true".equalsIgnoreCase(String.valueOf(o)); }
+
   private long uid(HttpServletRequest req) { AdminPrincipal p = (AdminPrincipal) req.getAttribute("principal"); return Long.parseLong(p.userId()); }
   private String role(HttpServletRequest req) { return ((AdminPrincipal) req.getAttribute("principal")).role(); }
 
@@ -52,6 +59,11 @@ public class ActivityAdminController {
       return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "标题和正数名额必填");
     String coverErr = coverUrlError(str(body, "coverUrl"));
     if (coverErr != null) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, coverErr);
+    boolean rwEn = boolVal(body.get("rewardEnabled"));
+    String rwType = str(body, "rewardType") == null || str(body, "rewardType").isBlank() ? "VIRTUAL" : str(body, "rewardType").trim();
+    String rwName = str(body, "rewardName") == null ? "" : str(body, "rewardName").trim();
+    String rwErr = rewardErr(rwEn, rwType, rwName);
+    if (rwErr != null) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, rwErr);
     String scopeType = str(body, "scopeType");
     if (!"PUBLIC".equals(scopeType) && !"SITE".equals(scopeType))
       return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "创建活动必须先选择是否为站点专属活动（无站点活动或站点专属活动）");
@@ -59,6 +71,7 @@ public class ActivityAdminController {
     if (ruleErr != null) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, ruleErr);
     long id = store.create(title, summary, str(body,"coverUrl"), str(body,"location"), str(body,"contentHtml"),
         Integer.parseInt(String.valueOf(quota)), str(body,"startAt"), str(body,"endAt"), str(body,"regStartAt"), str(body,"regEndAt"), str(body,"category"), uid(req));
+    store.setReward(id, rwEn ? 1 : 0, rwType, rwName);
     String err = extra.applyScopeAndSites(id, scopeType, longList(body.get("siteIds")));
     if (err != null) { db_cleanup(id); return ApiResponse.fail(ErrorCode.BAD_PARAM.code, err); }
     if (body.get("categoryId") != null) {
@@ -103,6 +116,11 @@ public class ActivityAdminController {
     if (err != null) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, err);
     String rErr = extra.validateRules(body, cur);
     if (rErr != null) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, rErr);
+    boolean rwEn = body.containsKey("rewardEnabled") ? boolVal(body.get("rewardEnabled")) : ((Number) cur.getOrDefault("reward_enabled", 0)).intValue() == 1;
+    String rwType = str(body, "rewardType") != null && !str(body, "rewardType").isBlank() ? str(body, "rewardType").trim() : String.valueOf(cur.getOrDefault("reward_type", "VIRTUAL"));
+    String rwName = str(body, "rewardName") != null ? str(body, "rewardName").trim() : String.valueOf(cur.getOrDefault("reward_name", ""));
+    String rwErr = rewardErr(rwEn, rwType, rwName);
+    if (rwErr != null) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, rwErr);
     String newCover = str(body, "coverUrl") != null ? str(body, "coverUrl") : (String) cur.get("cover_url");
     String coverErr = coverUrlError(newCover);
     if (coverErr != null) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, coverErr);
@@ -132,6 +150,7 @@ public class ActivityAdminController {
       String ce = extra.applyCategory(id, body.get("categoryId"), null);
       if (ce != null) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, ce); }
     if (rebindForm) store.bindForm(id, updateChosenFormId);
+    store.setReward(id, rwEn ? 1 : 0, rwType, rwName);
     if (body.keySet().stream().anyMatch(k -> k.startsWith("recur") || k.equals("autoNext") || k.startsWith("limit") || k.startsWith("sessionMinutes") || k.startsWith("restMinutes") || k.startsWith("cycleReg") || k.startsWith("regEdit") || k.startsWith("voucherEdit"))) extra.applyRulesMerged(id, body, cur);
     if (body.containsKey("voucherEnabled") || body.containsKey("voucherWindow") || body.containsKey("voucherNeedApproved")) {
       Long vf = body.get("voucherFormId") == null ? null : Long.valueOf(String.valueOf(body.get("voucherFormId")));
