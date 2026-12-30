@@ -30,10 +30,10 @@ public class FormLibStore {
     }
     return rows;
   }
-  public List<Map<String,Object>> list() { return shape(db.queryForList(BASE + "ORDER BY f.updated_at DESC LIMIT 300")); }
-  public List<Map<String,Object>> list(String kind) { return kind == null || kind.isBlank() ? list() : shape(db.queryForList(BASE + "WHERE f.kind = ? ORDER BY f.updated_at DESC LIMIT 300", kind)); }
+  public List<Map<String,Object>> list() { return shape(db.queryForList(BASE + "WHERE COALESCE(f.status, 'PUBLISHED') <> 'DELETED' ORDER BY f.updated_at DESC LIMIT 300")); }
+  public List<Map<String,Object>> list(String kind) { return kind == null || kind.isBlank() ? list() : shape(db.queryForList(BASE + "WHERE COALESCE(f.status, 'PUBLISHED') <> 'DELETED' AND f.kind = ? ORDER BY f.updated_at DESC LIMIT 300", kind)); }
   public Map<String,Object> byId(long id) {
-    List<Map<String,Object>> rs = shape(db.queryForList(BASE + "WHERE f.id = ?", id));
+    List<Map<String,Object>> rs = shape(db.queryForList(BASE + "WHERE f.id = ? AND COALESCE(f.status, 'PUBLISHED') <> 'DELETED'", id));
     return rs.isEmpty() ? null : rs.get(0); }
   public long create(String name, String schemaJson, long editor) { return create(name, schemaJson, editor, "REGISTER"); }
   public long create(String name, String schemaJson, long editor, String kind) { return create(name, schemaJson, editor, kind, null); }
@@ -51,5 +51,6 @@ public class FormLibStore {
   public long usedCount(long id) {
     Long c = db.queryForObject("SELECT count(*) FROM act_activity WHERE (form_template_id = ? OR voucher_form_id = ?) AND deleted = 0", Long.class, id, id);
     return c == null ? 0 : c; }
-  public void delete(long id) { db.update("DELETE FROM form_lib WHERE id = ?", id); }
+  /** 软删除：列表隐藏、不可新绑定，但保留 schema 供历史凭证/历史报名读取字段标题与类型 */
+  public void delete(long id) { db.update("UPDATE form_lib SET status = 'DELETED', updated_at = now() WHERE id = ?", id); }
 }

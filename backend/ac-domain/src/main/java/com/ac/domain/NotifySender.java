@@ -38,11 +38,12 @@ public final class NotifySender {
       else p.put("mail.smtp.starttls.enable", "true");
       sender.setJavaMailProperties(p);
       jakarta.mail.internet.MimeMessage mm = sender.createMimeMessage();
-      MimeMessageHelper helper = new MimeMessageHelper(mm, false, "UTF-8");
+      MimeMessageHelper helper = new MimeMessageHelper(mm, true, "UTF-8");
       helper.setFrom(new InternetAddress(c.smtpUser, c.smtpFromName == null || c.smtpFromName.isEmpty() ? "活动通知" : c.smtpFromName, "UTF-8"));
       helper.setTo(to);
       helper.setSubject(subject == null ? "验证码通知" : subject);
-      helper.setText(html == null ? "" : html, true);
+      String plain = org.jsoup.Jsoup.parse(html == null ? "" : html).text();
+      helper.setText(plain == null ? "" : plain, html == null ? "" : html);
       sender.send(mm);
     } catch (Exception e) {
       String msg = e.getMessage() == null ? "连接或认证失败" : e.getMessage();

@@ -22,7 +22,7 @@ public class CategoryAdminController {
     scope = normScope(scope);
     String usedSub = "DOC".equals(scope)
       ? "(SELECT count(*) FROM doc_lib d WHERE d.category_id = c.id)"
-      : ("FORM".equals(scope) ? "(SELECT count(*) FROM form_lib f WHERE f.category_id = c.id)" : "(SELECT count(*) FROM act_activity a WHERE a.category_id = c.id AND a.deleted = 0)");
+      : ("FORM".equals(scope) ? "(SELECT count(*) FROM form_lib f WHERE f.category_id = c.id AND COALESCE(f.status, 'PUBLISHED') <> 'DELETED')" : "(SELECT count(*) FROM act_activity a WHERE a.category_id = c.id AND a.deleted = 0)");
     return db.queryForList("SELECT c.id, c.name, c.parent_id, COALESCE(c.sort,0) AS sort, COALESCE(c.status,1) AS status, " +
       usedSub + " AS used_count FROM act_category c WHERE COALESCE(c.scope,'ACTIVITY') = ? ORDER BY COALESCE(c.sort,0), c.id", scope); }
   private Map<Long, Map<String,Object>> byId(List<Map<String,Object>> rows) {

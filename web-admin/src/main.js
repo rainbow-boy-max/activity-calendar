@@ -615,7 +615,7 @@ const App = {
     const bindAct = ref(null), bindFormId = ref(""), categories = ref([]), catNew = ref(""), catParentId = ref("")
     const catModalOpen = ref(false), catScope = ref("ACTIVITY"), docCats = ref([]), formCats = ref([]), formCatFilter = ref("ALL"), docCatFilter = ref("ALL"), docSearch = ref(""), docEditFilterCat = ref("ALL"), docQuickTitle = ref(""), docQuickCat = ref(""), inlineDoc = ref(null), docBindModal = ref(null), docBindActIds = ref([])
     const sites = ref([]), siteEditing = ref(null), cusers = ref([]), docLibs = ref([]), docDraft = ref(null)
-    const userTab = ref("list"), vouchers = ref([]), vFilterStatus = ref("ALL"), vFilterAct = ref(""), editingFormBack = ref("")
+    const userTab = ref("list"), vouchers = ref([]), vFilterStatus = ref("ALL"), vFilterAct = ref(""), vShowDeleted = ref(false), editingFormBack = ref("")
     async function loadActivities() { const r = await api("/api/b/activities", "GET"); if (r.json.code === 0) activities.value = r.json.data }
     const fullIgnored = ref((() => { try { return JSON.parse(sessionStorage.getItem("acFullIgnore") || "{}") || {} } catch (e) { return {} } })())
     const quotaModal = ref(null), quotaBusy = ref("")
@@ -698,7 +698,7 @@ const App = {
     function loadSites() { return api("/api/b/sites", "GET").then((r) => { if (r.json.code === 0) sites.value = r.json.data || [] }) }
     function loadCusers() { return api("/api/b/cusers", "GET").then((r) => { if (r.json.code === 0) cusers.value = r.json.data || [] }) }
     function loadDocLibs() { return api("/api/b/doc-lib", "GET").then((r) => { if (r.json.code === 0) docLibs.value = r.json.data || [] }) }
-    async function loadVouchers() { const r = await api("/api/b/vouchers", "GET"); if (r.json.code === 0) { vouchers.value = r.json.data || []; voucherSel.value = [] } }
+    async function loadVouchers() { const r = await api("/api/b/vouchers" + (vShowDeleted.value ? "?includeDeleted=true" : ""), "GET"); if (r.json.code === 0) { vouchers.value = r.json.data || []; voucherSel.value = [] } }
     function switchMenu(m) {
       menu.value = m; drawerOpen.value = false
       if (m !== "formDesign") editingFormId.value = ""
@@ -712,7 +712,7 @@ const App = {
       if (m === "docs") { loadDocLibs(); loadDocCats() }
       if (m === "vouchers") { loadVouchers(); loadActivities() }
       if (m === "authConfig") loadAuthCfg()
-      if (m === "msgSettings") { loadMsgCfg(); loadMsgTpls() }
+      if (m === "msgSettings") { loadMsgCfg(); loadMsgTpls(); loadMsgTplMeta() }
       if (m === "policies") loadPolicies()
     }
     function parseSiteIdsArr(raw) { try { const arr = JSON.parse(raw || "[]"); return Array.isArray(arr) ? arr.map((x) => String(x)) : [] } catch (e) { return [] } }
@@ -976,7 +976,9 @@ const App = {
     const msgTab = ref("channels")
     const msgCfg = reactive({ smtpHost: "", smtpPort: 465, smtpUser: "", smtpPassword: "", smtpFromName: "", smtpSsl: true, smtpEnabled: false, smtpPassSet: false, smsAccessKey: "", smsSecret: "", smsAkMasked: "", smsSkSet: false, smsSignName: "", smsRegion: "cn-hangzhou", smsEnabled: false, mockMode: true, emailChannelEnabled: true, smsChannelEnabled: true, regNeedCode: false, loginNeedCode: false, resetEnabled: true, loginPwdEnabled: true, loginCodeEnabled: true, codeTtlSeconds: 300 })
     const msgTestEmail = ref(""), msgTestPhone = ref(""), msgTestTplCode = ref(""), msgTestResult = ref(""), msgTestOk = ref(true), msgSaving = ref("")
-    const msgTpls = ref([]), msgTplScene = ref("REGISTER")
+    const msgTpls = ref([]), msgTplScene = ref("REGISTER"), msgTplMeta = ref([]), tplMode = ref("visual")
+    const tplPreview = ref({ subject: "", html: "", loading: false, err: "" }), tplTestEmail = ref(""), tplTestBusy = ref("")
+    let tplPreviewTimer = null, tplPreviewSeq = 0
     function fillMsgCfg(d) {
       Object.assign(msgCfg, { smtpHost: d.smtpHost || "", smtpPort: Number(d.smtpPort || 465), smtpUser: d.smtpUser || "", smtpPassword: "", smtpFromName: d.smtpFromName || "", smtpSsl: !!d.smtpSsl, smtpEnabled: !!d.smtpEnabled, smtpPassSet: !!d.smtpPassSet, smsAccessKey: "", smsSecret: "", smsAkMasked: d.smsAkMasked || "", smsSkSet: !!d.smsSkSet, smsSignName: d.smsSignName || "", smsRegion: d.smsRegion || "cn-hangzhou", smsEnabled: !!d.smsEnabled, mockMode: !!d.mockMode, emailChannelEnabled: d.emailChannelEnabled !== false, smsChannelEnabled: d.smsChannelEnabled !== false, regNeedCode: !!d.regNeedCode, loginNeedCode: !!d.loginNeedCode, resetEnabled: d.resetEnabled !== false, loginPwdEnabled: d.loginPwdEnabled !== false, loginCodeEnabled: d.loginCodeEnabled !== false, codeTtlSeconds: Number(d.codeTtlSeconds || 300) }) }
     async function loadMsgCfg() { const r = await api("/api/b/msg/config", "GET"); if (r.json.code === 0 && r.json.data) fillMsgCfg(r.json.data) }
@@ -991,9 +993,46 @@ const App = {
       else toast(r.json.message || "保存失败") }
     async function testSmtp() { const r = await api("/api/b/msg/config/test-smtp", "POST", { toEmail: msgTestEmail.value }); msgTestOk.value = r.json.code === 0; msgTestResult.value = r.json.code === 0 ? (r.json.data && r.json.data.result || "测试邮件已发送") : (r.json.message || "发送失败") }
     async function testSms() { const r = await api("/api/b/msg/config/test-sms", "POST", { phone: msgTestPhone.value, templateCode: msgTestTplCode.value }); msgTestOk.value = r.json.code === 0; msgTestResult.value = r.json.code === 0 ? (r.json.data && r.json.data.result || "测试短信已发送") : (r.json.message || "发送失败") }
-    async function loadMsgTpls() { const r = await api("/api/b/msg/templates", "GET"); if (r.json.code === 0) msgTpls.value = r.json.data || [] }
+    async function loadMsgTpls() { const r = await api("/api/b/msg/templates", "GET"); if (r.json.code === 0) { msgTpls.value = r.json.data || []; scheduleTplPreview() } }
+    async function loadMsgTplMeta() {
+      const r = await api("/api/b/msg/templates/meta", "GET")
+      if (r.json.code === 0) {
+        msgTplMeta.value = r.json.data || []
+        if (msgTplMeta.value.length && !msgTplMeta.value.some((x) => x.code === msgTplScene.value)) msgTplScene.value = msgTplMeta.value[0].code
+        scheduleTplPreview()
+      } }
+    function tplMetaOf(sc) { return (msgTplMeta.value || []).find((x) => x.code === sc) || null }
+    function tplDefaultSubject(sc) { return (tplMetaOf(sc) || {}).defaultSubject || "" }
+    function tplDefaultBody(sc) { return (tplMetaOf(sc) || {}).defaultBody || "" }
+    function openTplScene(sc) { msgTplScene.value = sc; tplPreview.value = { subject: "", html: "", loading: true, err: "" }; scheduleTplPreview() }
+    function resetMsgTpl(t) {
+      if (!t) return
+      const meta = tplMetaOf(t.scene); if (!meta) return
+      if (!confirm("将当前「" + meta.label + "」邮件模板恢复为精美默认模板？未保存前不会覆盖线上模板。")) return
+      t.subject = meta.defaultSubject; t.content = meta.defaultBody; t._k = (t._k || 0) + 1
+      scheduleTplPreview(); toast("已填入精美默认模板，请点击「保存邮件模板」使其生效") }
+    function scheduleTplPreview() { if (tplPreviewTimer) clearTimeout(tplPreviewTimer); tplPreviewTimer = setTimeout(() => { previewMsgTpl() }, 300) }
+    async function previewMsgTpl() {
+      const sc = msgTplScene.value, t = tplOf(sc, "EMAIL"); if (!t) return
+      const seq = ++tplPreviewSeq
+      tplPreview.value = { subject: (tplPreview.value && tplPreview.value.subject) || "", html: (tplPreview.value && tplPreview.value.html) || "", loading: true, err: "" }
+      const r = await api("/api/b/msg/templates/preview", "POST", { scene: sc, subject: t.subject || "", content: t.content || "" })
+      if (seq !== tplPreviewSeq) return
+      if (r.json.code === 0 && r.json.data) tplPreview.value = { subject: r.json.data.subject || "", html: r.json.data.html || "", loading: false, err: "" }
+      else tplPreview.value = { subject: "", html: "", loading: false, err: r.json.message || "预览生成失败" } }
+    async function sendTestMsgTpl(t) {
+      if (!t || tplTestBusy.value) return
+      const to = String(tplTestEmail.value || "").trim()
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) { toast("请先填写有效的测试收件邮箱"); return }
+      tplTestBusy.value = "1"
+      const r = await api("/api/b/msg/templates/test", "POST", { toEmail: to, scene: t.scene, subject: t.subject || "", content: t.content || "" })
+      tplTestBusy.value = ""
+      toast(r.json.code === 0 ? ((r.json.data && r.json.data.message) || "测试邮件已发送") : (r.json.message || "测试发送失败")) }
+    function copyTplPh(ph) {
+      try { if (navigator.clipboard) navigator.clipboard.writeText("{{" + ph + "}}") } catch (e) {}
+      toast("已复制占位符 {{" + ph + "}}，可粘贴到标题或正文中") }
     function tplOf(scene, channel) { return msgTpls.value.find((t) => t.scene === scene && t.channel === channel) || null }
-    async function saveMsgTpl(t) { if (!t) return; const r = await api("/api/b/msg/templates/" + t.id, "PUT", { subject: t.subject || "", content: t.content, smsTemplateCode: t.sms_template_code || "", smsParamKey: t.sms_param_key || "code" }); toast(r.json.code === 0 ? "模板已保存" : (r.json.message || "保存失败")); if (r.json.code === 0) await loadMsgTpls() }
+    async function saveMsgTpl(t) { if (!t) return; const r = await api("/api/b/msg/templates/" + t.id, "PUT", { subject: t.subject || "", content: t.content, smsTemplateCode: t.sms_template_code || "", smsParamKey: t.sms_param_key || "code" }); toast(r.json.code === 0 ? "模板已保存" : (r.json.message || "保存失败")); if (r.json.code === 0) { await loadMsgTpls(); scheduleTplPreview() } }
     async function deleteAct(a) {
       if (!confirm("确定删除活动「" + a.title + "」吗？删除后将从活动管理中移除（报名审计记录保留）。")) return
       const r = await api("/api/b/activities/" + a.id, "DELETE")
@@ -1004,8 +1043,8 @@ const App = {
     return { authed, fullIgnored, fullVisibleList, quotaModal, quotaBusy, openQuotaModal, closeQuotaModal, submitQuotaModal, confirmEndAct, ignoreFull, restoreFullIgnored, siteInfo, siteForm, siteSaving, loadSiteInfo, saveSiteInfo, uploadSiteLogo, menuCollapsed, toggleMenuGroup, step, username, password, otp, oldPw, newPw, mustChange, mfaSecret, mfaUri, qrSvg, busy, authMsg, me, menu, toastMsg, modal, toast,
       doLogin, doMfa, doChangePw, doActivateMfa, doLogout, startEnrollFlow, switchMenu, activities, filteredActs, actFilter, actCatFilter, categories, catNew, addCategory, actSearch, actMsg, savingAct, editingAct,
       newActivity, editActivity, saveActivity, goFormDesign, transitionAct, regs, filteredRegs, regFilter, regActId, regShowDeleted, loadRegs, reviewReg, openReveal, modalData, revealForm, revealResult, submitReveal,
-      formLibs, editingFormId, drawerOpen, bindAct, bindFormId, openBindForm, saveBindForm, bindCurrentEditorForm, createFormLib, editFormLib, copyFormLib, delFormLib, loadFormLibs, catModalOpen, catParentId, catOptionsIndented, catSorted, catDescIds, quickAddChild, renameCategoryNode, moveCategoryToRoot, delCategoryNode, sites, siteEditing, startSiteNew, startSiteEdit, saveSiteForm, delSite, cusers, loadCusers, loadSites, toggleCuser, userTab, docLibs, docDraft, newDoc, editDoc, saveDoc, delDoc, vouchers, filteredVouchers, vFilterStatus, vFilterAct, loadVouchers, reviewVoucher, toggleSiteId, toggleDocSel, editVoucherForm, editingFormBack,
-      exportsList, expForm, applyExport, approveExport, downloadExport, ossCfg, ossTesting, ossTestResult, ossTestOk, saveOss, testOss, uploadCoverBusy, auditLogs, stats, loadActivities, loadCategories, loadExports, loadAudit, authCfg, authCfgForm, authCfgSaving, loadAuthCfg, saveAuthCfg, msgTab, msgCfg, msgTestEmail, msgTestPhone, msgTestTplCode, msgTestResult, msgTestOk, msgSaving, msgTpls, msgTplScene, loadMsgCfg, saveMsgCfg, testSmtp, testSms, loadMsgTpls, tplOf, saveMsgTpl, docCats, catScope, catOptionsModal, catRowsModal, docCatOptions, docCatDescIds, docCatFilter, docSearch, docEditFilterCat, filteredDocLibs, actDocOptionsForFilter, docQuickTitle, docQuickCat, inlineDoc, openInlineDoc, saveInlineDoc, docBindModal, docBindActIds, openDocBindActivities, saveDocBindActivities, copyDoc, quickCreateAndBindDoc, loadDocCats, deleteAct, auditQuery, auditMsg, createEditorVoucherForm, policyList, policyDraft, policySaving, loadPolicies, editPolicy, savePolicy, formCats, formCatFilter, formActFilter, loadFormCats, formCatOptions, formActOptions, formCatDescIds, setFormCategory, regSel, voucherSel, mediaPreview, bulkBusy, toggleRegSel, toggleAllRegs, bulkReviewRegs, toggleVoucherSel, toggleAllVouchers, bulkReviewVouchers, openMediaPreview, closeMediaPreview }
+      formLibs, editingFormId, drawerOpen, bindAct, bindFormId, openBindForm, saveBindForm, bindCurrentEditorForm, createFormLib, editFormLib, copyFormLib, delFormLib, loadFormLibs, catModalOpen, catParentId, catOptionsIndented, catSorted, catDescIds, quickAddChild, renameCategoryNode, moveCategoryToRoot, delCategoryNode, sites, siteEditing, startSiteNew, startSiteEdit, saveSiteForm, delSite, cusers, loadCusers, loadSites, toggleCuser, userTab, docLibs, docDraft, newDoc, editDoc, saveDoc, delDoc, vouchers, filteredVouchers, vFilterStatus, vFilterAct, vShowDeleted, loadVouchers, reviewVoucher, toggleSiteId, toggleDocSel, editVoucherForm, editingFormBack,
+      exportsList, expForm, applyExport, approveExport, downloadExport, ossCfg, ossTesting, ossTestResult, ossTestOk, saveOss, testOss, uploadCoverBusy, auditLogs, stats, loadActivities, loadCategories, loadExports, loadAudit, authCfg, authCfgForm, authCfgSaving, loadAuthCfg, saveAuthCfg, msgTab, msgCfg, msgTestEmail, msgTestPhone, msgTestTplCode, msgTestResult, msgTestOk, msgSaving, msgTpls, msgTplMeta, tplMode, tplPreview, tplTestEmail, tplTestBusy, loadMsgTplMeta, tplMetaOf, tplDefaultSubject, tplDefaultBody, openTplScene, resetMsgTpl, scheduleTplPreview, previewMsgTpl, sendTestMsgTpl, copyTplPh, msgTplScene, loadMsgCfg, saveMsgCfg, testSmtp, testSms, loadMsgTpls, tplOf, saveMsgTpl, docCats, catScope, catOptionsModal, catRowsModal, docCatOptions, docCatDescIds, docCatFilter, docSearch, docEditFilterCat, filteredDocLibs, actDocOptionsForFilter, docQuickTitle, docQuickCat, inlineDoc, openInlineDoc, saveInlineDoc, docBindModal, docBindActIds, openDocBindActivities, saveDocBindActivities, copyDoc, quickCreateAndBindDoc, loadDocCats, deleteAct, auditQuery, auditMsg, createEditorVoucherForm, policyList, policyDraft, policySaving, loadPolicies, editPolicy, savePolicy, formCats, formCatFilter, formActFilter, loadFormCats, formCatOptions, formActOptions, formCatDescIds, setFormCategory, regSel, voucherSel, mediaPreview, bulkBusy, toggleRegSel, toggleAllRegs, bulkReviewRegs, toggleVoucherSel, toggleAllVouchers, bulkReviewVouchers, openMediaPreview, closeMediaPreview }
   },
   render() { if (this.bootChecking) return e("div", { class: "auth-bg" }, e("div", { class: "auth-card", style: "text-align:center;padding:44px" }, "正在恢复登录状态…")); return this.authed ? renderShell(this) : renderAuth(this) }
 }
@@ -2051,6 +2090,11 @@ function renderDocBindModal(vm) {
       e("div", { style: "display:flex;gap:10px" }, [e("button", { class: "btn doc-bind-save-btn", onClick: vm.saveDocBindActivities }, "保存绑定"), e("button", { class: "btn line", onClick: () => vm.docBindModal = null }, "取消")]),
     ])) }
 
+function voucherFieldLabel(k) {
+  const m = { v_desc: "凭证文字说明", v_text: "凭证文字说明", v_image: "凭证图片", v_video: "凭证视频", v_file: "凭证附件" }
+  if (m[k]) return m[k]
+  if (/^v_image/i.test(k)) return "凭证图片"; if (/^v_video/i.test(k)) return "凭证视频"; if (/^v_file/i.test(k)) return "凭证附件"; if (/^v_desc/i.test(k)) return "凭证文字说明"
+  return k }
 function renderVouchersAdminView(vm) {
   const stCaps = [["ALL", "全部"], ["PENDING", "待审核"], ["APPROVED", "已通过"], ["REJECTED", "已驳回"]]
   const stLabel = { PENDING: "待审核", APPROVED: "已通过", REJECTED: "已驳回", NONE: "未提交" }
@@ -2061,12 +2105,12 @@ function renderVouchersAdminView(vm) {
   const selRows = list.filter((v) => sel.includes(String(v.id)))
   const rows = list.map((v) => {
     const mediaNode = (k, label, parts) => {
-      const ft = (v.fieldTypes && v.fieldTypes[k]) || "file"
       return e("div", { class: "kv v-field-row", key: k, style: "flex-wrap:wrap;gap:8px;align-items:center;width:100%" }, [
         e("span", {}, label + "（" + parts.length + " 个文件）："),
         ...parts.map((u, idx) => {
-          if (ft === "image") return e("img", { key: k + "_" + idx, src: u, class: "v-thumb", title: "点击快速预览图片", onClick: () => vm.openMediaPreview(u, "image", label + " " + (idx + 1)) })
-          if (ft === "video") return e("button", { key: k + "_" + idx, type: "button", class: "v-thumb v-thumb-video", title: "点击快速预览视频", onClick: () => vm.openMediaPreview(u, "video", label + " " + (idx + 1)) }, "▶ 播放视频" + (parts.length > 1 ? " " + (idx + 1) : ""))
+          const mt = (v.mediaTypes && v.mediaTypes[u]) || (v.fieldTypes && v.fieldTypes[k]) || "file"
+          if (mt === "image") return e("img", { key: k + "_" + idx, src: u, class: "v-thumb", title: "点击快速预览图片", onClick: () => vm.openMediaPreview(u, "image", label + " " + (idx + 1)) })
+          if (mt === "video") return e("button", { key: k + "_" + idx, type: "button", class: "v-thumb v-thumb-video", title: "点击快速预览视频", onClick: () => vm.openMediaPreview(u, "video", label + " " + (idx + 1)) }, "▶ 播放视频" + (parts.length > 1 ? " " + (idx + 1) : ""))
           return e("button", { key: k + "_" + idx, type: "button", class: "v-media-link", onClick: () => vm.openMediaPreview(u, "file", label + " " + (idx + 1)) }, "📎 预览附件" + (idx + 1))
         }),
       ])
@@ -2083,7 +2127,7 @@ function renderVouchersAdminView(vm) {
       e("div", { style: "background:#F8FAFC;border-radius:8px;padding:8px 10px;margin-bottom:10px;font-size:13px" },
         Object.keys(v.data || {}).length ? Object.keys(v.data).map((k) => {
           const raw = String(v.data[k] == null ? "" : v.data[k])
-          const label = (v.fieldLabels && v.fieldLabels[k]) || k
+          const label = (v.fieldLabels && v.fieldLabels[k]) || voucherFieldLabel(k)
           const parts = raw.split(",").map((x) => x.trim()).filter(Boolean)
           if (parts.length && parts.every((x) => x.startsWith("/api/c/media/item/"))) return mediaNode(k, label, parts)
           return e("div", { class: "kv v-field-row", key: k }, label + "：" + (raw || "—")) }) : e("span", { style: "color:#8A90A0" }, "无文本内容")),
@@ -2099,6 +2143,10 @@ function renderVouchersAdminView(vm) {
       e("div", { class: "ops" }, [
         e("select", { class: "inp", style: "width:210px;max-width:100%;padding:7px 10px", value: vm.vFilterAct || "", onChange: (ev) => { vm.vFilterAct = ev.target.value; vm.voucherSel = [] } },
           [e("option", { value: "" }, "全部活动")].concat((vm.activities || []).map((a) => e("option", { value: String(a.id), key: String(a.id) }, a.title)))),
+        e("label", { class: "v-show-deleted-label", style: "display:flex;align-items:center;gap:4px;font-size:12px;color:#4B5563;cursor:pointer;white-space:nowrap" }, [
+          e("input", { type: "checkbox", class: "v-show-deleted-cb", checked: !!vm.vShowDeleted, onChange: (ev) => { vm.vShowDeleted = ev.target.checked; vm.loadVouchers() } }),
+          "显示已删除活动的凭证",
+        ]),
         e("button", { class: "btn sm line", onClick: vm.loadVouchers }, "刷新"),
       ]),
     ]),
@@ -2151,25 +2199,81 @@ function renderMsgSettings(vm) {
   const m = vm.msgCfg, tab = vm.msgTab || "channels"
   let body
   if (tab === "templates") {
-    const scenes = [["REGISTER", "注册验证码"], ["LOGIN", "登录验证码"], ["RESET_PWD", "找回密码验证码"]]
+    const metaList = vm.msgTplMeta || []
     const sc = vm.msgTplScene || "REGISTER"
-    const cards = []
-    for (const ch of ["EMAIL", "SMS"]) {
-      const t = vm.tplOf(sc, ch)
-      cards.push(e("div", { class: "panel tpl-edit-card", key: ch }, t ? [
-        e("h4", { style: "margin:0 0 8px" }, ch === "EMAIL" ? "邮件模板" : "短信模板"),
-        e("label", { class: "lbl" }, "标题 / 签名说明"),
-        e("input", { class: "inp tpl-subj", value: t.subject || "", onInput: (ev) => t.subject = ev.target.value }),
-        e("label", { class: "lbl" }, ch === "EMAIL" ? "邮件正文（HTML，{{code}} 为验证码占位符）" : "短信正文（含 {{code}} 占位符）"),
-        e("textarea", { class: "inp tpl-content", rows: 4, value: t.content || "", onInput: (ev) => t.content = ev.target.value }),
-        ch === "SMS" ? e("div", { style: "display:flex;gap:8px;margin-top:8px" }, [
-          e("input", { class: "inp tpl-scode", placeholder: "阿里云模板 Code（选填）", value: t.sms_template_code || "", onInput: (ev) => t.sms_template_code = ev.target.value }),
-          e("input", { class: "inp tpl-pkey", style: "max-width:150px", placeholder: "参数名 code", value: t.sms_param_key || "code", onInput: (ev) => t.sms_param_key = ev.target.value }),
-        ]) : null,
-        e("button", { class: "btn sm tpl-save-btn", style: "margin-top:10px", onClick: () => vm.saveMsgTpl(t) }, "保存此模板"),
-      ] : [e("h4", {}, ch === "EMAIL" ? "邮件模板" : "短信模板"), e("p", { style: "color:#8A90A0" }, "该场景模板尚未加载")]))
+    const meta = vm.tplMetaOf ? vm.tplMetaOf(sc) : null
+    const tEmail = vm.tplOf(sc, "EMAIL")
+    const tSms = vm.tplOf(sc, "SMS")
+    const groups = [{ g: "CODE", title: "验证码类（支持邮件 + 短信）" }, { g: "BIZ", title: "业务通知类（邮件）" }]
+    const sceneButtons = []
+    for (const grp of groups) {
+      const list = metaList.filter((x) => x.group === grp.g)
+      if (!list.length) continue
+      sceneButtons.push(e("div", { class: "tpl-scene-group", key: grp.g }, [
+        e("div", { class: "tpl-scene-group-title" }, grp.title),
+        e("div", { class: "capsules tpl-scene-btns" }, list.map((x) => e("button", { class: "capsule tpl-scene-btn" + (sc === x.code ? " on" : ""), key: "tpl_sc_" + x.code, onClick: () => vm.openTplScene(x.code) }, x.label))),
+      ]))
     }
-    body = [e("div", { class: "capsules", style: "margin-bottom:12px" }, scenes.map(([k, l]) => e("button", { class: "capsule" + (sc === k ? " on" : ""), key: "ms_" + k, onClick: () => vm.msgTplScene = k }, l))), cards]
+    if (!metaList.length) {
+      body = [e("div", { class: "panel" }, [e("p", { style: "color:#8A90A0" }, "正在加载模板场景信息…"), e("button", { class: "btn sm line", onClick: () => { vm.loadMsgTpls(); vm.loadMsgTplMeta() } }, "重新加载")])]
+    } else {
+      const emailCard = tEmail ? e("div", { class: "panel tpl-edit-card" }, [
+        e("div", { class: "panel-h" }, [
+          e("h4", { style: "margin:0" }, "邮件模板 · " + (meta ? meta.label : sc)),
+          e("div", { class: "ops" }, [
+            e("button", { type: "button", class: "btn sm line tpl-reset-default-btn", onClick: () => vm.resetMsgTpl(tEmail) }, "恢复精美默认模板"),
+            e("button", { type: "button", class: "btn sm tpl-save-btn", onClick: () => vm.saveMsgTpl(tEmail) }, "保存邮件模板"),
+          ]),
+        ]),
+        e("p", { style: "font-size:12.5px;color:#5A5F6B;line-height:1.7;margin:0 0 10px" }, "邮件发送时会自动套用统一精美外壳（站点品牌头部、强调色条、白色卡片、移动端适配与页脚）；下方只需编辑正文内容区。支持占位符（点击复制）："),
+        e("div", { class: "tpl-ph-list" }, (meta ? meta.placeholders : []).map((ph) => e("button", { type: "button", class: "tpl-ph-chip", key: "ph_" + ph, title: "点击复制占位符", onClick: () => vm.copyTplPh(ph) }, "{{" + ph + "}}"))),
+        e("label", { class: "lbl" }, "邮件标题（支持占位符，如 【{{site_name}}】通知标题）"),
+        e("input", { class: "inp tpl-subj", maxlength: 200, value: tEmail.subject || "", onInput: (ev) => { tEmail.subject = ev.target.value; vm.scheduleTplPreview() }, placeholder: "【{{site_name}}】邮件标题" }),
+        e("div", { class: "tpl-editor-bar" }, [
+          e("span", { style: "font-size:12.5px;color:#6B7280;font-weight:600" }, "正文编辑"),
+          e("div", { style: "display:flex;gap:6px;flex-wrap:wrap" }, [
+            e("button", { type: "button", class: "capsule tpl-mode-visual" + (vm.tplMode !== "html" ? " on" : ""), onClick: () => { vm.tplMode = "visual"; vm.scheduleTplPreview() } }, "可视化编辑"),
+            e("button", { type: "button", class: "capsule tpl-mode-html" + (vm.tplMode === "html" ? " on" : ""), onClick: () => { vm.tplMode = "html"; vm.scheduleTplPreview() } }, "HTML 源码"),
+          ]),
+        ]),
+        vm.tplMode === "html"
+          ? e("textarea", { class: "inp tpl-content tpl-html-src", rows: 14, style: "font-family:monospace;font-size:12.5px;line-height:1.7", value: tEmail.content || "", onInput: (ev) => { tEmail.content = ev.target.value; vm.scheduleTplPreview() } })
+          : e(RichEditor, { key: "tpl_rt_" + String(tEmail.id) + "_" + sc + "_" + String(tEmail._k || 0), modelValue: tEmail.content || "", "onUpdate:modelValue": (val) => { tEmail.content = val; vm.scheduleTplPreview() } }),
+        e("div", { class: "tpl-test-row" }, [
+          e("input", { class: "inp tpl-test-email", type: "email", value: vm.tplTestEmail, onInput: (ev) => vm.tplTestEmail = ev.target.value, placeholder: "填写接收测试邮件的邮箱地址" }),
+          e("button", { type: "button", class: "btn sm line tpl-test-send-btn", disabled: !!vm.tplTestBusy, onClick: () => vm.sendTestMsgTpl(tEmail) }, vm.tplTestBusy ? "发送中…" : "发送测试邮件"),
+          e("span", { style: "font-size:11.5px;color:#8A90A0" }, "使用示例变量渲染后真实发送（不会保存未保存的修改）"),
+        ]),
+      ]) : e("div", { class: "panel" }, "邮件模板尚未加载")
+      const previewCard = e("div", { class: "panel tpl-preview-panel" }, [
+        e("div", { class: "panel-h" }, [
+          e("h4", { style: "margin:0" }, "实时效果预览"),
+          e("div", { class: "ops" }, [e("button", { type: "button", class: "btn sm line tpl-preview-refresh-btn", onClick: () => vm.previewMsgTpl() }, "刷新预览")]),
+        ]),
+        e("div", { class: "tpl-preview-subject" }, "邮件标题：" + ((vm.tplPreview && vm.tplPreview.subject) || "（将使用默认标题）")),
+        vm.tplPreview && vm.tplPreview.err ? e("div", { class: "err" }, vm.tplPreview.err) : null,
+        e("div", { class: "tpl-email-preview-wrap" }, [
+          vm.tplPreview && vm.tplPreview.loading ? e("div", { class: "tpl-preview-loading" }, "正在生成预览…") : null,
+          e("div", { class: "tpl-email-preview", innerHTML: (vm.tplPreview && vm.tplPreview.html) || "" }),
+        ]),
+      ])
+      const cards = [e("div", { class: "tpl-grid" }, [emailCard, previewCard])]
+      if (meta && meta.sms && tSms) {
+        cards.push(e("div", { class: "panel tpl-edit-card tpl-sms-card" }, [
+          e("h4", { style: "margin:0 0 8px" }, "短信模板（同场景短信验证码）"),
+          e("label", { class: "lbl" }, "短信签名/说明标题"),
+          e("input", { class: "inp tpl-subj", value: tSms.subject || "", onInput: (ev) => tSms.subject = ev.target.value }),
+          e("label", { class: "lbl" }, "短信正文（含 {{code}} 占位符）"),
+          e("textarea", { class: "inp tpl-content", rows: 3, value: tSms.content || "", onInput: (ev) => tSms.content = ev.target.value }),
+          e("div", { style: "display:flex;gap:8px;margin-top:8px;flex-wrap:wrap" }, [
+            e("input", { class: "inp tpl-scode", placeholder: "阿里云模板 Code（选填）", value: tSms.sms_template_code || "", onInput: (ev) => tSms.sms_template_code = ev.target.value }),
+            e("input", { class: "inp tpl-pkey", style: "max-width:150px", placeholder: "参数名 code", value: tSms.sms_param_key || "code", onInput: (ev) => tSms.sms_param_key = ev.target.value }),
+          ]),
+          e("button", { class: "btn sm tpl-save-btn", style: "margin-top:10px", onClick: () => vm.saveMsgTpl(tSms) }, "保存短信模板"),
+        ]))
+      }
+      body = [e("div", { class: "panel tpl-scene-picker" }, sceneButtons), cards]
+    }
   } else {
     const cb = (label, key, cls) => e("label", { class: "voucher-lbl", style: "display:block;margin:8px 0" }, [e("input", { type: "checkbox", class: cls || "", checked: !!m[key], onChange: (ev) => m[key] = ev.target.checked }), " " + label])
     body = e("div", {}, [
@@ -2225,7 +2329,7 @@ function renderMsgSettings(vm) {
   }
   return e("div", {}, [e("div", { class: "panel" }, e("div", { class: "capsules" }, [
     e("button", { class: "capsule" + (tab === "channels" ? " on" : ""), onClick: () => vm.msgTab = "channels" }, "发送通道与开关"),
-    e("button", { class: "capsule" + (tab === "templates" ? " on" : ""), onClick: () => { vm.msgTab = "templates"; vm.loadMsgTpls() } }, "消息模板管理"),
+    e("button", { class: "capsule" + (tab === "templates" ? " on" : ""), onClick: () => { vm.msgTab = "templates"; vm.loadMsgTpls(); vm.loadMsgTplMeta() } }, "消息模板管理"),
   ]))].concat(Array.isArray(body) ? body : [body])) }
 
 

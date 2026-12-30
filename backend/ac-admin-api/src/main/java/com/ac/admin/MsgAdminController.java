@@ -2,11 +2,14 @@ package com.ac.admin;
 import com.ac.common.ApiResponse;
 import com.ac.common.ErrorCode;
 import com.ac.crypto.CipherProvider;
+import com.ac.domain.EmailTemplates;
 import com.ac.domain.NotifyConfig;
 import com.ac.domain.NotifySender;
 import com.ac.security.AdminPrincipal;
 import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -92,19 +95,69 @@ public class MsgAdminController {
   public ApiResponse<Object> templates() {
     return ApiResponse.ok(db.queryForList("SELECT id, scene, channel, subject, content, sms_template_code, sms_param_key FROM msg_template ORDER BY CASE scene WHEN 'REGISTER' THEN 1 WHEN 'LOGIN' THEN 2 ELSE 3 END, channel DESC")); }
 
+  @GetMapping("/templates/meta")
+  @Requires("activity:read")
+  public ApiResponse<Object> templateMeta() { return ApiResponse.ok(EmailTemplates.sceneMetaList()); }
+
   @PutMapping("/templates/{id}")
   @Requires("config:write")
   public ApiResponse<Object> updateTemplate(@PathVariable long id, @RequestBody Map<String,Object> body, HttpServletRequest req) {
     List<Map<String,Object>> cur = db.queryForList("SELECT channel, subject, content, sms_template_code, sms_param_key FROM msg_template WHERE id = ?", id);
     if (cur.isEmpty()) return ApiResponse.fail(ErrorCode.NOT_FOUND.code, "模板不存在");
     Map<String,Object> c = cur.get(0);
+    String channel = String.valueOf(c.get("channel"));
     String content = body.containsKey("content") ? sval(body.get("content"), "") : String.valueOf(c.get("content"));
-    if (content.isBlank() || content.length() > 5000) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "模板内容需为 1-5000 字");
+    if (content.isBlank()) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "模板内容不能为空");
+    if ("EMAIL".equals(channel) && content.length() > 40000) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "邮件模板内容过长（最多 40000 字）");
+    if (!"EMAIL".equals(channel) && content.length() > 5000) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "短信模板内容最多 5000 字");
+    String subject = body.containsKey("subject") ? sval(body.get("subject"), "").trim() : String.valueOf(c.get("subject") == null ? "" : c.get("subject"));
+    if ("EMAIL".equals(channel) && (subject.isEmpty() || subject.length() > 200)) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "邮件标题需为 1-200 字");
     db.update("UPDATE msg_template SET subject=?, content=?, sms_template_code=?, sms_param_key=?, updated_at=now() WHERE id=?",
-        body.containsKey("subject") ? sval(body.get("subject"), "") : c.get("subject"), content,
+        subject, content,
         body.containsKey("smsTemplateCode") ? sval(body.get("smsTemplateCode"), "").trim() : c.get("sms_template_code"),
         body.get("smsParamKey") == null || String.valueOf(body.get("smsParamKey")).isBlank() ? "code" : String.valueOf(body.get("smsParamKey")).trim(), id);
     AdminPrincipal p = (AdminPrincipal) req.getAttribute("principal");
     audit.write(Long.parseLong(p.userId()), p.role(), "notify:template:save", "msg_template", String.valueOf(id), 0, req.getRemoteAddr(), null, null);
     return ApiResponse.ok(Map.of("saved", true)); }
+
+  @PostMapping("/templates/preview")
+  @Requires("activity:read")
+  public ApiResponse<Object> previewTemplate(@RequestBody Map<String,Object> body) {
+    String scene = sval(body.get("scene"), "REGISTER");
+    if (EmailTemplates.scene(scene) == null) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "未知通知场景");
+    String subject = sval(body.get("subject"), ""), content = sval(body.get("content"), "");
+    if (content.length() > 40000) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "邮件模板内容过长（最多 40000 字）");
+    Map<String,String> vars = EmailTemplates.sampleVars(scene);
+    if (body.get("vars") instanceof Map<?,?> vm) for (Map.Entry<?,?> en : vm.entrySet()) { String k = String.valueOf(en.getKey()); if (en.getValue() != null) vars.put(k, String.valueOf(en.getValue())); }
+    String html = EmailTemplates.buildEmailCard(scene, content, vars);
+    String subj = EmailTemplates.renderSubject(subject, vars, scene);
+    Map<String,Object> out = new LinkedHashMap<>();
+    out.put("subject", subj); out.put("html", html); out.put("text", EmailTemplates.plainText(html));
+    return ApiResponse.ok(out); }
+
+  @PostMapping("/templates/test")
+  @Requires("config:write")
+  public ApiResponse<Object> testTemplate(@RequestBody Map<String,Object> body, HttpServletRequest req) {
+    String to = sval(body.get("toEmail"), "").trim();
+    if (!to.matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "请输入有效的测试收件邮箱");
+    String scene = sval(body.get("scene"), "REGISTER");
+    if (EmailTemplates.scene(scene) == null) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "未知通知场景");
+    String subject = sval(body.get("subject"), ""), content = sval(body.get("content"), "");
+    if (content.isBlank()) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "模板内容不能为空");
+    if (content.length() > 40000) return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "邮件模板内容过长（最多 40000 字）");
+    Map<String,String> vars = EmailTemplates.sampleVars(scene);
+    String subj = EmailTemplates.renderSubject(subject, vars, scene);
+    String html = EmailTemplates.buildFullEmail(scene, subject, content, vars);
+    String mask = to.length() > 3 ? to.substring(0, Math.min(2, to.indexOf('@') > 0 ? to.indexOf('@') : 1)) + "***" + to.substring(to.indexOf('@') >= 0 ? to.indexOf('@') : to.length() - 1) : "***";
+    try {
+      NotifySender.sendEmail(NotifyConfig.load(db, cipher), to, subj, html);
+      try { db.update("INSERT INTO notify_send_log(scene, channel, target_mask, biz_key, status, error_msg) VALUES (?, 'EMAIL', ?, 'test', 'SENT', '')", scene, mask); } catch (Exception ignored) {}
+      AdminPrincipal p = (AdminPrincipal) req.getAttribute("principal");
+      audit.write(Long.parseLong(p.userId()), p.role(), "notify:template:test", "msg_template", scene, 0, req.getRemoteAddr(), null, null);
+      return ApiResponse.ok(Map.of("sent", true, "message", "测试邮件已发送至 " + mask + "，请到收件箱查收（未收到可检查垃圾箱与 SMTP 配置）"));
+    } catch (Exception e) {
+      String msg = e.getMessage() == null ? "发送失败" : e.getMessage();
+      if (msg.length() > 180) msg = msg.substring(0, 180);
+      try { db.update("INSERT INTO notify_send_log(scene, channel, target_mask, biz_key, status, error_msg) VALUES (?, 'EMAIL', ?, 'test', 'FAILED', ?)", scene, mask, msg); } catch (Exception ignored) {}
+      return ApiResponse.fail(ErrorCode.BAD_PARAM.code, "测试邮件发送失败：" + msg); } }
 }
