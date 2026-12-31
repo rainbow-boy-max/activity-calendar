@@ -1,6 +1,10 @@
 import { createApp, ref, reactive, computed, onMounted, onUnmounted, watch, nextTick, h } from "vue"
 import QRCode from "qrcode"
 import { marked } from "marked"
+import DOMPurify from "dompurify"
+import TurndownService from "turndown"
+import { createEditor, createToolbar, i18nChangeLanguage } from "@wangeditor/editor"
+i18nChangeLanguage("zh-CN")
 const e = (t, p, ...k) => h(t, p || {}, k.flat(Infinity).filter((x) => x !== null && x !== undefined && x !== false))
 function tokCookieGet() { try { const m = document.cookie.split("; ").find(x => x.indexOf("acAdmTok=") === 0); return m ? decodeURIComponent(m.slice(9)) : "" } catch (e) { return "" } }
 function tokCookieSet(t) { try { let maxAge = 21600; try { const p = JSON.parse(atob(t.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))); if (p.exp) maxAge = Math.max(0, p.exp - Math.floor(Date.now()/1000)) } catch (x) {} document.cookie = "acAdmTok=" + encodeURIComponent(t) + "; path=/admin; max-age=" + maxAge + "; SameSite=Lax; Secure" } catch (e) {} }
@@ -18,7 +22,7 @@ const REG_STATUS = { PENDING: "待审核", APPROVED: "已通过", REJECTED: "已
 const EXP_STATUS = { PENDING: "待审批", APPROVED: "已通过", REJECTED: "已驳回" }
 
 async function uploadImageFile(file) {
-  const fd = new FormData(); fd.append("file", file)
+  const fd = new FormData(); fd.append("file", file, (file && file.name) || ("paste-" + Date.now() + "." + ((file && file.type && file.type.split("/")[1]) || "png").split("+")[0]))
   const r = await fetch("/api/b/media/upload", { method: "POST", headers: { Authorization: "Bearer " + readTok(), "X-AC-Admin": "1" }, body: fd })
   const j = await r.json()
   if (j.code !== 0) throw new Error(j.message || "图片上传失败")
@@ -30,194 +34,390 @@ function triggerPickImage(cb) {
   inp.click()
 }
 
+const tdService = new TurndownService({ headingStyle: "atx", hr: "---", bulletListMarker: "-", codeBlockStyle: "fenced", emDelimiter: "*" })
+const WE_TOOLBAR_KEYS = [
+  "headerSelect", "|", "fontSize", "fontFamily", "|", "color", "bgColor", "|",
+  "bold", "italic", "underline", "through", "|",
+  "justifyLeft", "justifyCenter", "justifyRight", "|",
+  "bulletedList", "numberedList", "lineHeight", "blockquote", "|",
+  "insertLink", "uploadImage", "insertImage", "insertTable", "divider", "|",
+  "clearStyle", "undo", "redo", "fullScreen",
+]
+const DOC_HOST_LIST = ["yuque.com", "feishu.cn", "larksuite.com", "kdocs.cn", "wps.cn", "wps.com", "docs.qq.com", "shimo.im", "notion.so", "notion.site", "docs.google.com", "dingtalk.com"]
+function docPlatformName(u) {
+  try { const h = new URL(u).hostname.toLowerCase()
+    if (h.endsWith("yuque.com")) return "语雀"
+    if (h.endsWith("feishu.cn") || h.endsWith("larksuite.com")) return "飞书"
+    if (h.endsWith("kdocs.cn") || h.endsWith("wps.cn") || h.endsWith("wps.com")) return "WPS 文档"
+    if (h.endsWith("docs.qq.com")) return "腾讯文档"
+    if (h.endsWith("shimo.im")) return "石墨文档"
+    if (h.endsWith("notion.so") || h.endsWith("notion.site")) return "Notion"
+    if (h.endsWith("docs.google.com")) return "Google 文档"
+    if (h.endsWith("dingtalk.com")) return "钉钉文档"
+    return h || "外部文档"
+  } catch (e) { return "外部文档" } }
+function isDocPlatformUrl(u) { try { const h = new URL(u).hostname.toLowerCase(); return DOC_HOST_LIST.some((d) => h === d || h.endsWith("." + d)) } catch (e) { return false } }
+function mdToHtml(md) { return marked.parse(md || "", { gfm: true, breaks: true }) }
+function htmlToMd(html) { try { return tdService.turndown(html || "") } catch (e) { return "" } }
+function highlightPhForPreview(html) {
+  return String(html || "").replace(/(\{\{[a-zA-Z0-9_]+\}\})/g, '<span style="background-color:#FEF3C7;color:#B45309;border-radius:4px;padding:0 3px;font-weight:700;">$1</span>')
+}
+function escapeAttrLocal(s) { return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;") }
+
+const WE_FONT_SIZES = ["12px", "13px", "14px", "15px", "16px", "18px", "19px", "20px", "22px", "24px", "26px", "28px", "30px", "32px", "36px", "40px", "48px"]
+const WE_FONT_FAMILIES = ["微软雅黑", "宋体", "黑体", "楷体", "仿宋", "Arial", "Tahoma", "Verdana", "Times New Roman", "Courier New", "Georgia", "Impact"]
+const WE_LINE_HEIGHTS = ["1", "1.2", "1.5", "1.8", "2", "2.5", "3"]
+function snapSizePx(val) {
+  if (!val) return ""
+  let px = 0
+  const m = String(val).trim().match(/^(\d+(?:\.\d+)?)(px|pt)?$/i)
+  if (m) { px = Number(m[1]) * (m[2] && m[2].toLowerCase() === "pt" ? 96 / 72 : 1) } else return ""
+  if (!(px > 0)) return ""
+  let best = WE_FONT_SIZES[0], bestDiff = 1e9
+  for (const s of WE_FONT_SIZES) { const n = parseFloat(s), d = Math.abs(n - px); if (d < bestDiff) { bestDiff = d; best = s } }
+  return best
+}
+function mapFontFamily(val) {
+  if (!val) return ""
+  const first = String(val).split(",")[0].trim().replace(/^['"]|['"]$/g, "")
+  const map = { "microsoft yahei": "微软雅黑", "pingfang sc": "微软雅黑", "simsun": "宋体", "simhei": "黑体", "kaiti": "楷体", "stkaiti": "楷体", "fangsong": "仿宋", "times": "Times New Roman" }
+  const k = map[first.toLowerCase()] || first
+  return WE_FONT_FAMILIES.includes(k) ? k : (WE_FONT_FAMILIES.includes(first) ? first : "")
+}
+function normalizeHtmlForWang(html) {
+  try {
+    const doc = new DOMParser().parseFromString(String(html || ""), "text/html")
+    // 1) Block-level text styles (color/font-size/font-family on p/h2 etc. with inline-only content) -> inner span style
+    doc.querySelectorAll("p, h1, h2, h3, h4, h5, h6, div, li, blockquote").forEach((el) => {
+      const st = el.getAttribute("style") || ""
+      if (!st || el.querySelector("p, div, h1, h2, h3, h4, h5, h6, ul, ol, li, table, blockquote, pre, hr")) return
+      const keep = [], textProps = []
+      for (const part of st.split(";")) {
+        const i = part.indexOf(":")
+        if (i <= 0) continue
+        const k = part.slice(0, i).trim().toLowerCase(), v = part.slice(i + 1).trim()
+        if (k === "color" || k === "font-size" || k === "font-family") {
+          let nv = v
+          if (k === "font-size") nv = snapSizePx(v)
+          if (k === "font-family") nv = mapFontFamily(v)
+          if (nv) textProps.push(k + ": " + nv)
+        } else if (k && v) keep.push(k + ": " + v)
+      }
+      if (keep.length) el.setAttribute("style", keep.join("; ")); else el.removeAttribute("style")
+      if (textProps.length) {
+        const span = doc.createElement("span")
+        span.setAttribute("style", textProps.join("; "))
+        while (el.firstChild) span.appendChild(el.firstChild)
+        el.appendChild(span)
+      }
+    })
+    // 2) Inline span font-size / font-family / line-height normalization
+    doc.querySelectorAll("[style]").forEach((el) => {
+      const st = el.getAttribute("style") || ""
+      const out = []
+      let hasDecoUnderline = false, hasDecoLine = false
+      for (const part of st.split(";")) {
+        const i = part.indexOf(":")
+        if (i <= 0) continue
+        const k = part.slice(0, i).trim().toLowerCase(), v = part.slice(i + 1).trim()
+        if (k === "font-size") { const nv = snapSizePx(v); if (nv) out.push("font-size: " + nv) }
+        else if (k === "font-family") { const nv = mapFontFamily(v); if (nv) out.push("font-family: " + nv) }
+        else if (k === "line-height") { const num = parseFloat(v); const unit = v.includes("%") ? "%" : ""; if (!isNaN(num) && unit !== "%") { let best = WE_LINE_HEIGHTS[0], bd = 1e9; for (const lh of WE_LINE_HEIGHTS) { const d = Math.abs(parseFloat(lh) - num); if (d < bd) { bd = d; best = lh } } out.push("line-height: " + best) } }
+        else if (k === "text-decoration" || k === "text-decoration-line") { if (v.indexOf("underline") >= 0) hasDecoUnderline = true; if (v.indexOf("line-through") >= 0) hasDecoLine = true }
+        else if (k && v) out.push(k + ": " + v)
+      }
+      if (out.length) el.setAttribute("style", out.join("; ")); else el.removeAttribute("style")
+      if (hasDecoUnderline || hasDecoLine) {
+        if (hasDecoUnderline && el.tagName !== "U" && el.tagName !== "A") {
+          const u = doc.createElement("u"); while (el.firstChild) u.appendChild(el.firstChild); el.appendChild(u)
+        } else if (hasDecoUnderline && el.tagName === "A") {
+          // keep link underline naturally
+        }
+        if (hasDecoLine && el.tagName !== "S") {
+          const s = doc.createElement("s"); while (el.firstChild) s.appendChild(el.firstChild); el.appendChild(s)
+        }
+      }
+    })
+    return doc.body.innerHTML
+  } catch (e) { return html || "" }
+}
+
 const RichEditor = {
-  props: ["modelValue"], emits: ["update:modelValue"],
+  props: { modelValue: { type: String, default: "" }, height: { type: Number, default: 320 }, showPreview: { type: Boolean, default: true }, placeholder: { type: String, default: "请输入正文内容…" } },
+  emits: ["update:modelValue"],
   setup(props, { emit }) {
-    const mode = ref("visual"), mdText = ref(""), editorEl = ref(null), wrapEl = ref(null), pasteMsg = ref("")
-    const selBox = ref(null), selW = ref(0)
+    const hasPreview = props.showPreview !== false
+    const mode = ref("visual"), previewOn = ref(hasPreview), pvMobile = ref(false)
+    const mdText = ref(""), htmlText = ref("")
+    const editorEl = ref(null), toolbarEl = ref(null), pasteMsg = ref("")
     const imgUrlOpen = ref(false), imgUrlVal = ref(""), imgUrlErr = ref("")
     const docLinkOpen = ref(false), docUrlVal = ref(""), docTitleVal = ref(""), docLinkErr = ref("")
-    let selImg = null, dragging = null
-    function currentHtml() { return editorEl.value ? editorEl.value.innerHTML : (props.modelValue || "") }
-    function sync() { emit("update:modelValue", currentHtml()) }
-    function clearImgSelection() {
-      if (selImg) { try { selImg.classList.remove("rt-img-selected") } catch (e) {} }
-      selImg = null; selBox.value = null; selW.value = 0 }
-    function refreshSelBox() {
-      if (!selImg || !wrapEl.value || !editorEl.value || !editorEl.value.contains(selImg)) { selBox.value = null; return }
-      const r = selImg.getBoundingClientRect(), wr = wrapEl.value.getBoundingClientRect()
-      const w = Math.round(r.width || Number(selImg.getAttribute("width")) || 0)
-      const h = Math.round(r.height || (w ? w * 0.6 : 0))
-      selBox.value = { left: Math.round(r.left - wr.left), top: Math.round(r.top - wr.top), width: w, height: h }
-      selW.value = w || Number(selImg.getAttribute("width")) || 0 }
-    function selectImg(img) {
-      if (selImg && selImg !== img) selImg.classList.remove("rt-img-selected")
-      selImg = img; try { img.classList.add("rt-img-selected") } catch (e) {}
-      refreshSelBox() }
-    function setImgWidth(w) {
-      if (!selImg) return
-      if (w === null) { selImg.removeAttribute("width"); selImg.removeAttribute("height") }
-      else { const nw = Math.max(40, Math.min(2000, Math.round(Number(w) || 0))); selImg.setAttribute("width", String(nw)); selImg.removeAttribute("height") }
-      sync(); setTimeout(refreshSelBox, 0) }
-    function startResize(ev) {
-      if (!selImg) return
-      ev.preventDefault(); ev.stopPropagation()
-      const rect = selImg.getBoundingClientRect()
-      const startW = Math.round(rect.width || Number(selImg.getAttribute("width")) || selImg.naturalWidth || 300)
-      const ratio = (rect.width > 0 && rect.height > 0) ? rect.height / rect.width : ((selImg.naturalWidth > 0 && selImg.naturalHeight > 0) ? selImg.naturalHeight / selImg.naturalWidth : 0.6)
-      dragging = { startX: Number(ev.clientX) || 0, startY: Number(ev.clientY) || 0, startW: startW, ratio: ratio }
-      const onMove = (e) => {
-        if (!dragging || !selImg) return
-        const dx = (Number(e.clientX) || 0) - dragging.startX, dy = (Number(e.clientY) || 0) - dragging.startY
-        const useY = Math.abs(dy) > Math.abs(dx)
-        let nw = useY && dragging.ratio > 0 ? dragging.startW + dy / dragging.ratio : dragging.startW + dx
-        nw = Math.max(40, Math.min(2000, Math.round(nw)))
-        selImg.setAttribute("width", String(nw)); selImg.removeAttribute("height"); selW.value = nw
-        if (e.cancelable) e.preventDefault()
-        refreshSelBox() }
-      const onUp = () => { dragging = null; window.removeEventListener("mousemove", onMove); window.removeEventListener("mouseup", onUp); sync(); setTimeout(refreshSelBox, 0) }
-      window.addEventListener("mousemove", onMove); window.addEventListener("mouseup", onUp) }
-    function onEditorMouseDown(ev) { if (ev.target && ev.target.tagName === "IMG") selectImg(ev.target) }
-    function onEditorClick(ev) { if (ev.target && ev.target.closest && ev.target.closest("a")) { ev.preventDefault(); return } if (ev.target && ev.target.tagName === "IMG") selectImg(ev.target); else if (selImg) clearImgSelection() }
-    function onEditorInput() { sync(); if (selImg && editorEl.value && editorEl.value.contains(selImg)) refreshSelBox(); else if (selImg) clearImgSelection() }
+    let ed = null, initDone = false, lastEmittedHtml = props.modelValue || ""
+    const docMetaMap = new Map()
+
+    function cleanOutHtml(html) {
+      try {
+        const doc = new DOMParser().parseFromString(String(html || ""), "text/html")
+        doc.querySelectorAll("a[href]").forEach((a) => {
+          const u = a.getAttribute("href") || ""
+          const meta = docMetaMap.get(u)
+          if (meta || isDocPlatformUrl(u)) {
+            const plat = meta ? meta.platform : docPlatformName(u)
+            const t = (meta && meta.title) || ((a.textContent || "").replace(/^📄\s*/, "").split("（点击在当前页面查看）")[0].trim()) || (plat + "文档")
+            a.classList.add("ext-doc-link")
+            a.setAttribute("data-ext-doc", "1")
+            a.setAttribute("data-ext-title", t)
+            a.setAttribute("data-ext-platform", plat)
+            a.setAttribute("target", "_blank")
+            a.setAttribute("rel", "noopener noreferrer")
+          }
+        })
+        return doc.body.innerHTML
+      } catch (e) { return html || "" }
+    }
+    function emitHtml(raw) { const h = cleanOutHtml(raw); lastEmittedHtml = h; emit("update:modelValue", h) }
+
+    function onMdInput(ev) {
+      mdText.value = ev.target.value
+      const h = cleanOutHtml(mdToHtml(mdText.value))
+      lastEmittedHtml = h; emit("update:modelValue", h)
+    }
+    function onHtmlInput(ev) {
+      htmlText.value = ev.target.value
+      lastEmittedHtml = htmlText.value
+      emit("update:modelValue", htmlText.value)
+    }
     function switchMode(m) {
-      clearImgSelection()
-      if (mode.value === "visual" && m !== "visual") { const htm = currentHtml(); emit("update:modelValue", htm); mdText.value = plainText(htm) }
+      if (m === mode.value) return
+      if (mode.value === "visual" && ed) { const cur = cleanOutHtml(ed.getHtml()); lastEmittedHtml = cur; emit("update:modelValue", cur) }
+      const baseHtml = props.modelValue || ""
+      if (m === "md") mdText.value = htmlToMd(baseHtml)
+      else if (m === "html") htmlText.value = baseHtml
       mode.value = m
-      if (m === "visual") setTimeout(() => { if (editorEl.value) editorEl.value.innerHTML = props.modelValue || "" }, 0)
+      if (m === "visual") nextTick(() => { if (ed) { try { ed.setHtml(normalizeHtmlForWang(props.modelValue) || "<p></p>") } catch (e) {} } })
     }
-    function plainText(html) { const d = document.createElement("div"); d.innerHTML = html || ""; return d.textContent || "" }
-    function applyMd() { const htm = marked.parse(mdText.value || ""); clearImgSelection(); emit("update:modelValue", htm); mode.value = "visual"; setTimeout(() => { if (editorEl.value) editorEl.value.innerHTML = htm }, 0) }
-    function cmd(name, val) { editorEl.value && editorEl.value.focus(); if (document.execCommand) { try { document.execCommand(name, false, val || null) } catch (e) {} } sync() }
-    function addLink() { const u = prompt("请输入链接地址（https://…）"); if (u) cmd("createLink", u) }
-    function insertImg() { triggerPickImage((url) => { if (editorEl.value) { editorEl.value.insertAdjacentHTML("beforeend", '<img src="' + url + '">'); sync() } }) }
-    function insertImgNode(url, range) {
-      const img = document.createElement("img"); img.src = url
-      if (range && editorEl.value) { range.insertNode(img); range.setStartAfter(img); range.collapse(true) }
-      else if (editorEl.value) editorEl.value.appendChild(img)
-      sync() }
-    function appendAtCaret(node) {
-      if (!editorEl.value) return
-      let range = null
-      try { const sel = window.getSelection(); if (sel && sel.rangeCount > 0 && editorEl.value.contains(sel.anchorNode)) { range = sel.getRangeAt(0).cloneRange(); range.collapse(false) } } catch (e) { range = null }
-      if (range) { range.insertNode(node); try { range.setStartAfter(node); range.collapse(true); const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range) } catch (e) {} }
-      else editorEl.value.appendChild(node)
-    }
-    function docPlatformOf(u) {
-      try { const h = new URL(u).hostname.toLowerCase()
-        if (h.endsWith("yuque.com")) return "语雀"
-        if (h.endsWith("feishu.cn") || h.endsWith("larksuite.com")) return "飞书"
-        if (h.endsWith("kdocs.cn") || h.endsWith("wps.cn") || h.endsWith("wps.com")) return "WPS 文档"
-        if (h.endsWith("docs.qq.com")) return "腾讯文档"
-        if (h.endsWith("shimo.im")) return "石墨文档"
-        if (h.endsWith("notion.so") || h.endsWith("notion.site")) return "Notion"
-        if (h.endsWith("docs.google.com")) return "Google 文档"
-        if (h.endsWith("dingtalk.com")) return "钉钉文档"
-        return h || "外部文档"
-      } catch (e) { return "外部文档" } }
+
+    watch(() => props.modelValue, (val) => {
+      const nv = val || ""
+      if (nv === lastEmittedHtml) return
+      lastEmittedHtml = nv
+      if (mode.value === "visual" && ed) { nextTick(() => { if (ed) { try { ed.setHtml(normalizeHtmlForWang(nv) || "<p></p>") } catch (e) {} } }) }
+      else if (mode.value === "md") mdText.value = htmlToMd(nv)
+      else if (mode.value === "html") htmlText.value = nv
+    })
+
+    const previewHtml = computed(() => {
+      const raw = mode.value === "md" ? mdToHtml(mdText.value) : mode.value === "html" ? htmlText.value : (props.modelValue || "")
+      const clean = DOMPurify.sanitize(highlightPhForPreview(raw), { ADD_ATTR: ["target"], FORBID_TAGS: ["style", "script", "iframe", "form"] })
+      return clean || '<p style="color:#9CA3AF;margin:0">实时预览区：输入内容后此处即时显示效果</p>'
+    })
+
     function insertImgUrl() {
       imgUrlErr.value = ""
-      if (mode.value !== "visual") { imgUrlErr.value = "请先切换到「可视化」模式再插入图床图片链接"; return }
       const u = String(imgUrlVal.value || "").trim()
-      if (!/^https:\/\/[^\s"'<>]+$/i.test(u)) { imgUrlErr.value = "请输入 https:// 开头的图床图片直链（如 https://s2.loli.net/xxx.png）"; return }
-      if (!editorEl.value) { imgUrlErr.value = "编辑器尚未就绪，请稍后再试"; return }
-      const img = document.createElement("img"); img.src = u; img.alt = "图片"
-      appendAtCaret(img); sync(); imgUrlOpen.value = false; imgUrlVal.value = ""
-      pasteMsg.value = "✓ 已插入图床图片链接（点击图片可拖拽缩放）"
-      setTimeout(() => { if (pasteMsg.value.indexOf("图床图片链接") >= 0) pasteMsg.value = "" }, 3500) }
+      if (!/^https:\/\/[^\s"'<>]+$/i.test(u)) { imgUrlErr.value = "请输入 https:// 开头的图床图片直链（如 https://xxx.com/img.png）"; return }
+      if (mode.value === "visual") {
+        if (!ed) { imgUrlErr.value = "编辑器尚未就绪，请稍后再试"; return }
+        try { ed.focus(); ed.dangerouslyInsertHtml('<img src="' + escapeAttrLocal(u) + '" alt="图片">'); emitHtml(ed.getHtml()) } catch (e) { imgUrlErr.value = "插入失败：" + ((e && e.message) || e); return }
+      } else if (mode.value === "md") {
+        const next = (mdText.value || "") + (mdText.value && !mdText.value.endsWith("\n") ? "\n\n" : "") + "![图片](" + u + ")"
+        onMdInput({ target: { value: next } })
+      } else {
+        onHtmlInput({ target: { value: (htmlText.value || "") + '<img src="' + escapeAttrLocal(u) + '" alt="图片">' } })
+      }
+      imgUrlOpen.value = false; imgUrlVal.value = ""
+      pasteMsg.value = "✓ 已插入图床图片链接"
+      setTimeout(() => { if (pasteMsg.value.indexOf("图床") >= 0) pasteMsg.value = "" }, 3000)
+    }
     function insertDocLink() {
       docLinkErr.value = ""
-      if (mode.value !== "visual") { docLinkErr.value = "请先切换到「可视化」模式再插入文档链接"; return }
       const u = String(docUrlVal.value || "").trim()
-      if (!/^https:\/\/[^\s"'<>]+$/i.test(u)) { docLinkErr.value = "请输入 https:// 开头的文档链接（语雀 / 飞书 / WPS / 腾讯文档 / 石墨等）"; return }
-      if (!editorEl.value) { docLinkErr.value = "编辑器尚未就绪，请稍后再试"; return }
-      const plat = docPlatformOf(u), t = String(docTitleVal.value || "").trim() || (plat + "文档")
-      const aEl = document.createElement("a"); aEl.href = u; aEl.target = "_blank"; aEl.rel = "noopener noreferrer"; aEl.className = "ext-doc-link"; aEl.setAttribute("data-ext-doc", "1"); aEl.setAttribute("data-ext-title", t); aEl.setAttribute("data-ext-platform", plat); aEl.textContent = "📄 " + t + "（点击在当前页面查看）"
-      appendAtCaret(aEl); const sp = document.createElement("span"); sp.innerHTML = "&nbsp;"; editorEl.value.appendChild(sp); sync()
-      docLinkOpen.value = false; docUrlVal.value = ""; docTitleVal.value = ""
-      pasteMsg.value = "✓ 已插入「" + plat + "」文档链接（C 端点击后将在当前页面打开阅读视图）"
-      setTimeout(() => { if (pasteMsg.value.indexOf("文档链接") >= 0) pasteMsg.value = "" }, 3500) }
-    async function handlePaste(ev) {
-      const cd = ev.clipboardData
-      if (!cd || !cd.items) return
-      const imgs = []
-      for (const it of Array.from(cd.items)) {
-        if (it.type && it.type.indexOf("image/") === 0) { const f = it.getAsFile ? it.getAsFile() : null; if (f) imgs.push(f) } }
-      if (!imgs.length) return
-      ev.preventDefault()
-      let range = null
-      try {
-        const sel = window.getSelection()
-        if (sel && sel.rangeCount > 0 && editorEl.value && editorEl.value.contains(sel.anchorNode)) range = sel.getRangeAt(0).cloneRange()
-      } catch (e) { range = null }
-      pasteMsg.value = "正在上传粘贴的 " + imgs.length + " 张图片…"
-      try {
-        for (const f of imgs) { const url = await uploadImageFile(f); insertImgNode(url, range) }
-        pasteMsg.value = "✓ 已粘贴插入 " + imgs.length + " 张图片（点击图片可拖拽缩放）"
-      } catch (err) { pasteMsg.value = "图片粘贴上传失败：" + ((err && err.message) || "请重试") }
-      setTimeout(() => { pasteMsg.value = "" }, 3500) }
-    onMounted(() => { setTimeout(() => { if (editorEl.value) editorEl.value.innerHTML = props.modelValue || "" }, 0) })
-    return () => {
-      const btn = (label, fn, on) => e("button", { type: "button", style: on ? "background:#2F5BEA;color:#fff" : "", onClick: fn }, label)
-      const bar = e("div", { class: "rtb" },
-        btn("加粗", () => cmd("bold")), btn("斜体", () => cmd("italic")), btn("标题 H2", () => cmd("formatBlock", "h2")),
-        btn("小标题 H3", () => cmd("formatBlock", "h3")), btn("正文", () => cmd("formatBlock", "p")),
-        btn("引用", () => cmd("formatBlock", "blockquote")), btn("列表", () => cmd("insertUnorderedList")),
-        btn("链接", addLink), btn("上传图片（也可直接粘贴）", insertImg),
-        e("button", { type: "button", class: "rt-img-url-btn", onClick: () => { imgUrlOpen.value = !imgUrlOpen.value; if (imgUrlOpen.value) docLinkOpen.value = false; imgUrlErr.value = "" } }, "图床图片链接"),
-        e("button", { type: "button", class: "rt-doc-link-btn", onClick: () => { docLinkOpen.value = !docLinkOpen.value; if (docLinkOpen.value) imgUrlOpen.value = false; docLinkErr.value = "" } }, "插入文档链接"),
-        btn("清除格式", () => cmd("removeFormat")),
-        e("div", { style: "margin-left:auto;display:flex;gap:4px;flex-wrap:wrap" },
-          btn("可视化", () => switchMode("visual"), mode.value === "visual"),
-          btn("Markdown", () => switchMode("md"), mode.value === "md"),
-          btn("HTML", () => switchMode("html"), mode.value === "html")))
-      let body
+      if (!/^https:\/\/[^\s"'<>]+$/i.test(u)) { docLinkErr.value = "请输入 https:// 开头的文档链接（语雀 / 飞书 / WPS / 腾讯文档 / 石墨 / Notion 等）"; return }
+      const plat = docPlatformName(u), t = String(docTitleVal.value || "").trim() || (plat + "文档")
+      docMetaMap.set(u, { title: t, platform: plat })
+      const aHtml = '<a href="' + escapeAttrLocal(u) + '" target="_blank" rel="noopener noreferrer" class="ext-doc-link" data-ext-doc="1" data-ext-title="' + escapeAttrLocal(t) + '" data-ext-platform="' + escapeAttrLocal(plat) + '">📄 ' + escapeAttrLocal(t) + '（点击在当前页面查看）</a>'
       if (mode.value === "visual") {
-        const visual = e("div", { ref: editorEl, class: "rt-area", contenteditable: "true", onInput: onEditorInput, onBlur: sync, onPaste: handlePaste, onClick: onEditorClick, onMousedown: onEditorMouseDown })
-        const extras = []
-        if (selBox.value && selImg) {
-          extras.push(e("div", { class: "rt-img-bar", style: "left:" + Math.max(0, selBox.value.left) + "px;top:" + Math.max(2, selBox.value.top - 38) + "px" }, [
-            e("span", {}, "图片宽 " + selW.value + "px"),
-            e("button", { type: "button", onClick: () => setImgWidth(320) }, "小图"),
-            e("button", { type: "button", onClick: () => setImgWidth(560) }, "中图"),
-            e("button", { type: "button", onClick: () => setImgWidth(860) }, "大图"),
-            e("button", { type: "button", onClick: () => setImgWidth(null) }, "原始尺寸"),
-          ]))
-          extras.push(e("div", { class: "rt-resize-handle", title: "按住拖动调整图片大小", onMousedown: startResize, style: "left:" + (selBox.value.left + selBox.value.width - 9) + "px;top:" + (selBox.value.top + selBox.value.height - 9) + "px" }))
-        }
-        body = e("div", { class: "rt-wrap", ref: wrapEl }, [visual].concat(extras))
-      } else if (mode.value === "md") body = e("div", {},
-        e("div", { class: "md-split" },
-          e("textarea", { class: "rt-area", style: "font-family:monospace", value: mdText.value, onInput: (ev) => mdText.value = ev.target.value, placeholder: "输入 Markdown 文本…" }),
-          e("div", { class: "md-preview rich-body", innerHTML: marked.parse(mdText.value || "") })),
-        e("div", { style: "margin-top:10px" }, e("button", { class: "btn sm", onClick: applyMd }, "将 Markdown 应用到正文（替换当前富文本）")))
-      else body = e("textarea", { class: "rt-area", style: "width:100%;font-family:monospace", value: props.modelValue || "", onInput: (ev) => emit("update:modelValue", ev.target.value) })
-      const tip = e("div", { style: "font-size:12px;color:" + (pasteMsg.value.indexOf("失败") >= 0 ? "#DC2626" : "#6B7280") + ";margin:4px 0 8px" }, pasteMsg.value || "小提示：可直接 Ctrl+V（Mac ⌘+V）粘贴截图或图片自动上传插入；点击正文里的图片会出现蓝框，按住右下角圆点拖拽即可等比缩放，也可用图片上方的小图/中图/大图按钮快捷调整尺寸。")
+        if (!ed) { docLinkErr.value = "编辑器尚未就绪，请稍后再试"; return }
+        try { ed.focus(); ed.dangerouslyInsertHtml("<p>" + aHtml + "</p>"); emitHtml(ed.getHtml()) } catch (e) { docLinkErr.value = "插入失败：" + ((e && e.message) || e); return }
+      } else if (mode.value === "md") {
+        const next = (mdText.value || "") + (mdText.value && !mdText.value.endsWith("\n") ? "\n\n" : "") + "[📄 " + t + "](" + u + ")"
+        onMdInput({ target: { value: next } })
+      } else {
+        onHtmlInput({ target: { value: (htmlText.value || "") + "<p>" + aHtml + "</p>" } })
+      }
+      docLinkOpen.value = false; docUrlVal.value = ""; docTitleVal.value = ""
+      pasteMsg.value = "✓ 已插入「" + plat + "」文档链接（C 端点击将在当前页打开阅读视图）"
+      setTimeout(() => { if (pasteMsg.value.indexOf("文档链接") >= 0) pasteMsg.value = "" }, 3500)
+    }
+
+    onMounted(() => {
+      i18nChangeLanguage("zh-CN")
+      ed = createEditor({
+        selector: editorEl.value,
+        mode: "default",
+        html: normalizeHtmlForWang(props.modelValue) || "<p></p>",
+        config: {
+          placeholder: props.placeholder,
+          autoFocus: false,
+          scroll: true,
+          onChange(editor) { if (!initDone) return; emitHtml(editor.getHtml()) },
+          onError() {},
+          MENU_CONF: {
+            fontSize: { fontSizeList: WE_FONT_SIZES },
+            fontFamily: { fontFamilyList: WE_FONT_FAMILIES },
+            lineHeight: { lineHeightList: WE_LINE_HEIGHTS },
+            uploadImage: {
+              base64LimitSize: 0,
+              customUpload(file, insertFn) {
+                pasteMsg.value = "正在上传图片…"
+                uploadImageFile(file).then((url) => {
+                  insertFn(url, (file && file.name) || "图片", url)
+                  pasteMsg.value = "✓ 图片已上传并插入正文"
+                  setTimeout(() => { pasteMsg.value = "" }, 2500)
+                }).catch((err) => { pasteMsg.value = "图片上传失败：" + ((err && err.message) || "请重试") })
+              },
+            },
+          },
+        },
+      })
+      createToolbar({ editor: ed, selector: toolbarEl.value, mode: "default", config: { toolbarKeys: WE_TOOLBAR_KEYS } })
+      setTimeout(() => { initDone = true }, 0)
+    })
+    onUnmounted(() => { initDone = false; if (ed) { try { ed.destroy() } catch (e) {} ed = null } })
+
+    return () => {
+      const showPv = hasPreview && previewOn.value
+      const modeBtn = (label, m, cls) => e("button", { type: "button", class: "capsule re-mode-btn " + (cls || "") + (mode.value === m ? " on" : ""), "data-mode": m, onMousedown: (ev) => ev.preventDefault(), onClick: () => switchMode(m) }, label)
+      const bar = e("div", { class: "re-topbar" }, [
+        e("div", { class: "re-extra-btns" }, [
+          e("button", { type: "button", class: "btn sm line rt-img-url-btn", onMousedown: (ev) => ev.preventDefault(), onClick: () => { imgUrlOpen.value = !imgUrlOpen.value; docLinkOpen.value = false; imgUrlErr.value = "" } }, "图床图片链接"),
+          e("button", { type: "button", class: "btn sm line rt-doc-link-btn", onMousedown: (ev) => ev.preventDefault(), onClick: () => { docLinkOpen.value = !docLinkOpen.value; imgUrlOpen.value = false; docLinkErr.value = "" } }, "插入文档链接"),
+        ]),
+        e("div", { class: "re-mode-group" }, [
+          modeBtn("可视化富文本", "visual", "re-mode-visual"),
+          modeBtn("Markdown", "md", "re-mode-md"),
+          modeBtn("HTML", "html", "re-mode-html"),
+          hasPreview ? e("button", { type: "button", class: "btn sm line re-toggle-pv-btn", onClick: () => { previewOn.value = !previewOn.value } }, previewOn.value ? "收起预览" : "展开预览") : null,
+        ]),
+      ])
       const imgUrlPanel = e("div", { class: "rt-url-panel rt-img-url-panel", style: imgUrlOpen.value ? "" : "display:none" }, [
         e("div", { class: "rt-url-title" }, "插入图床图片链接（外链图片，无需上传，不占本站存储）"),
         e("div", { class: "rt-url-row" }, [
-          e("input", { class: "inp rt-img-url-inp", value: imgUrlVal.value, onInput: (ev) => { imgUrlVal.value = ev.target.value; imgUrlErr.value = "" }, placeholder: "粘贴图床图片直链 https://…（如 阿里云 OSS / 腾讯云 COS / sm.ms 等）", onKeydown: (ev) => { if (ev.key === "Enter") { ev.preventDefault(); insertImgUrl() } } }),
+          e("input", { class: "inp rt-img-url-inp", value: imgUrlVal.value, onInput: (ev) => { imgUrlVal.value = ev.target.value; imgUrlErr.value = "" }, placeholder: "粘贴图床图片直链 https://…", onKeydown: (ev) => { if (ev.key === "Enter") { ev.preventDefault(); insertImgUrl() } } }),
           e("button", { type: "button", class: "btn sm rt-img-url-ok", onClick: insertImgUrl }, "插入图片"),
           e("button", { type: "button", class: "btn sm line rt-img-url-cancel", onClick: () => { imgUrlOpen.value = false; imgUrlErr.value = "" } }, "取消"),
         ]),
         imgUrlErr.value ? e("div", { class: "rt-url-err" }, imgUrlErr.value) : null,
-        e("div", { class: "rt-url-tip" }, "提示：插入后的外链图片与上传的图片一样，点击图片可拖拽等比缩放；请确保图片链接为 https 且可公开访问。"),
       ])
       const docLinkPanel = e("div", { class: "rt-url-panel rt-doc-link-panel", style: docLinkOpen.value ? "" : "display:none" }, [
         e("div", { class: "rt-url-title" }, "插入外部文档链接（语雀 / 飞书 / WPS / 腾讯文档 / 石墨 / Notion 等）—— 读者点击后在当前页面查看内容"),
         e("div", { class: "rt-url-row" }, [
-          e("input", { class: "inp rt-doc-url-inp", value: docUrlVal.value, onInput: (ev) => { docUrlVal.value = ev.target.value; docLinkErr.value = "" }, placeholder: "粘贴文档链接 https://…（建议使用公开可访问的分享链接）" }),
+          e("input", { class: "inp rt-doc-url-inp", value: docUrlVal.value, onInput: (ev) => { docUrlVal.value = ev.target.value; docLinkErr.value = "" }, placeholder: "粘贴文档链接 https://…" }),
           e("input", { class: "inp rt-doc-title-inp", style: "max-width:240px", value: docTitleVal.value, onInput: (ev) => { docTitleVal.value = ev.target.value; docLinkErr.value = "" }, placeholder: "链接标题（选填，留空自动识别）" }),
           e("button", { type: "button", class: "btn sm rt-doc-link-ok", onClick: insertDocLink }, "插入文档链接"),
           e("button", { type: "button", class: "btn sm line rt-doc-link-cancel", onClick: () => { docLinkOpen.value = false; docLinkErr.value = "" } }, "取消"),
         ]),
         docLinkErr.value ? e("div", { class: "rt-url-err" }, docLinkErr.value) : null,
-        e("div", { class: "rt-url-tip" }, "插入后正文会显示「📄 文档标题（点击在当前页面查看）」卡片：C 端点击会先打开站内阅读视图（自动提取正文）；若站点禁止提取或嵌入，可切换到「嵌入原网页」或「新窗口打开」。请确保文档已设置为公开分享。"),
       ])
-      return e("div", {}, bar, imgUrlPanel, docLinkPanel, tip, body)
+      const tipText = pasteMsg.value || (mode.value === "visual"
+        ? "可设正文/标题、字体、字号、颜色、背景色、下划线等；可直接 Ctrl+V 粘贴或拖拽截图自动上传。右侧实时预览当前排版。"
+        : mode.value === "md"
+          ? "Markdown 实时解析为 HTML 并自动同步（无需点击转换按钮），右侧实时预览；切回「可视化富文本」即可继续可视化编辑。"
+          : "直接编辑 HTML 源码，右侧实时预览效果并自动同步到内容。")
+      const tip = e("div", { class: "re-tip", style: "font-size:12px;color:" + (pasteMsg.value.indexOf("失败") >= 0 ? "#DC2626" : "#6B7280") + ";margin:6px 0 8px" }, tipText)
+
+      const visualPane = e("div", { class: "re-visual-pane", style: mode.value === "visual" ? "" : "display:none" }, [
+        e("div", { ref: toolbarEl, class: "re-we-toolbar" }),
+        e("div", { ref: editorEl, class: "re-we-editor", style: { height: (props.height || 320) + "px", overflowY: "hidden" } }),
+      ])
+      const mdPane = e("textarea", { class: "inp re-src-ta re-md-ta", rows: Math.round((props.height || 320) / 22) + 5, style: { height: ((props.height || 320) + 44) + "px", display: mode.value === "md" ? "block" : "none", fontFamily: "monospace", fontSize: "13px", lineHeight: "1.7" }, value: mdText.value, onInput: onMdInput, placeholder: "输入 Markdown 文本…（支持 # 标题、**粗体**、列表、链接、图片等）" })
+      const htmlPane = e("textarea", { class: "inp re-src-ta re-html-ta", rows: Math.round((props.height || 320) / 22) + 5, style: { height: ((props.height || 320) + 44) + "px", display: mode.value === "html" ? "block" : "none", fontFamily: "monospace", fontSize: "13px", lineHeight: "1.7" }, value: htmlText.value, onInput: onHtmlInput, placeholder: "输入 HTML 源码…" })
+
+      const leftCol = e("div", { class: "re-left-col" }, [visualPane, mdPane, htmlPane])
+      const children = [leftCol]
+      if (showPv) {
+        children.push(e("div", { class: "re-preview-col" }, [
+          e("div", { class: "re-preview-hd" }, [
+            e("span", { class: "re-preview-title" }, "实时预览（已自动同步）"),
+            e("div", { style: "display:flex;gap:6px" }, [
+              e("button", { type: "button", class: "btn sm line re-pv-desktop" + (!pvMobile.value ? " on" : ""), style: !pvMobile.value ? "background:#EFF6FF;color:#1D4ED8;border-color:#BFDBFE" : "", onClick: () => { pvMobile.value = false } }, "桌面宽度"),
+              e("button", { type: "button", class: "btn sm line re-pv-mobile", style: pvMobile.value ? "background:#EFF6FF;color:#1D4ED8;border-color:#BFDBFE" : "", onClick: () => { pvMobile.value = true } }, "手机宽度"),
+            ]),
+          ]),
+          e("div", { class: "re-preview-body-wrap" },
+            e("div", { class: "rich-body re-preview-body", style: { maxWidth: pvMobile.value ? "390px" : "100%", margin: "0 auto" }, innerHTML: previewHtml.value })),
+        ]))
+      }
+      const mainRow = e("div", { class: "re-main-row" + (showPv ? " has-pv" : ""), style: { display: "grid", gridTemplateColumns: showPv ? "minmax(0,1fr) minmax(0,1fr)" : "minmax(0,1fr)", gap: "12px", alignItems: "start" } }, children)
+      return e("div", { class: "rt-editor-v2" }, [bar, imgUrlPanel, docLinkPanel, tip, mainRow])
     }
   }
 }
+
+const REWARD_PRESETS = [
+  {
+    key: "code_card_blue", withCode: true, name: "蓝紫专属兑换卡", tag: "带 {{code}} · 一人一码",
+    desc: "蓝紫高亮大号码框 + 居中标题，简洁大气",
+    html: '<p style="text-align: center;"><span style="color: #6D28D9; font-size: 14px;">✦ 恭喜您获得专属奖励 ✦</span></p>'
+      + '<h3 style="text-align: center;">您的专属兑换码</h3>'
+      + '<p style="text-align: center;"><span style="background-color: #EEF2FF; color: #3730A3; font-size: 28px;"><strong>&nbsp;&nbsp;{{code}}&nbsp;&nbsp;</strong></span></p>'
+      + '<hr>'
+      + '<p><strong>使用说明：</strong>请复制上方兑换码前往对应页面兑换使用，每个兑换码仅限使用一次。</p>'
+      + '<p><span style="color: #6B7280; font-size: 13px;">温馨提示：兑换时请核对账号信息，如有疑问请保留本页面截图并联系活动管理员。</span></p>',
+  },
+  {
+    key: "code_steps_green", withCode: true, name: "三步兑换指引卡", tag: "带 {{code}} · 步骤清晰",
+    desc: "蓝色高亮码框 + 1/2/3 步兑换流程，适合新手用户",
+    html: '<h3><span style="color: #1D4ED8;">您的专属兑换码已送达</span></h3>'
+      + '<p><span style="color: #475569; font-size: 14px;">以下为本账号专属卡密，请妥善保管，切勿分享给他人使用：</span></p>'
+      + '<p><span style="background-color: #DBEAFE; color: #1E40AF; font-size: 26px;"><strong>&nbsp;&nbsp;{{code}}&nbsp;&nbsp;</strong></span></p>'
+      + '<hr>'
+      + '<p><strong><span style="color: #1D4ED8;">第 1 步：</span></strong>复制上方您的专属兑换码。</p>'
+      + '<p><strong><span style="color: #1D4ED8;">第 2 步：</span></strong>打开指定的兑换页面并登录您的账号。</p>'
+      + '<p><strong><span style="color: #1D4ED8;">第 3 步：</span></strong>粘贴兑换码并提交，稍后刷新即可查看到账。</p>'
+      + '<p><span style="color: #6B7280; font-size: 13px;">提示：本码一码一用，请通过官方入口兑换，谨防假冒网站。</span></p>',
+  },
+  {
+    key: "code_dark_gold", withCode: true, name: "琥珀金高级激活码", tag: "带 {{code}} · 质感金调",
+    desc: "金棕琥珀高亮码卡，适合会员激活码、稀有卡密",
+    html: '<p style="text-align: center;"><span style="color: #B45309; font-size: 13px;"><strong>VIP MEMBER CARD · 专属会员凭证</strong></span></p>'
+      + '<h3 style="text-align: center;"><span style="color: #78350F;">会员激活码</span></h3>'
+      + '<p style="text-align: center;"><span style="background-color: #FEF3C7; color: #92400E; font-size: 26px;"><strong>&nbsp;&nbsp;{{code}}&nbsp;&nbsp;</strong></span></p>'
+      + '<hr>'
+      + '<p style="text-align: center;">复制激活码 → 进入会员激活页面 → 粘贴提交完成开通。</p>'
+      + '<p><span style="color: #78716C; font-size: 13px;">温馨提示：激活码一经使用不可重复激活，请在有效期内完成激活。</span></p>',
+  },
+  {
+    key: "gift_bundle_blue", withCode: false, name: "福利资料包领取卡", tag: "不带 {{code}} · 链接领取",
+    desc: "适合资料包、课程链接、网盘资源统一发放",
+    html: '<h3><span style="color: #0369A1;">您的专属福利资料包已送达</span></h3>'
+      + '<p>感谢您参与本次活动！为您准备的专属资料与福利已全部整理完成，可按下方说明直接领取。</p>'
+      + '<p><span style="background-color: #E0F2FE; color: #075985; font-size: 14px;"><strong>&nbsp;资料包含内容&nbsp;</strong></span></p>'
+      + '<ul><li>核心学习资料与精选整理合集</li><li>配套使用指南与实操参考文档</li><li>后续内容更新同步说明</li></ul>'
+      + '<p><strong>领取入口：</strong><a href="https://example.com" target="_blank" rel="noopener noreferrer"><u>点击这里立即领取福利资料（管理员可修改链接）</u></a></p>'
+      + '<hr>'
+      + '<p><span style="color: #64748B; font-size: 13px;">提示：请尽快保存或下载资料，领取过程中遇到问题请联系活动管理员。</span></p>',
+  },
+  {
+    key: "privilege_purple", withCode: false, name: "会员权益开通说明", tag: "不带 {{code}} · 权益说明",
+    desc: "适合资格开通、会员体验、名额权益类奖励",
+    html: '<p><span style="color: #7C3AED; font-size: 13px;"><strong>专属权益通知</strong></span></p>'
+      + '<h3>恭喜您已获得本期专属权益</h3>'
+      + '<p><span style="background-color: #F3E8FF; color: #6B21A8; font-size: 14px;">&nbsp;权益类型：无需兑换码 · 按账号直接开通&nbsp;</span></p>'
+      + '<ul><li><strong>专属权益资格：</strong>按活动配置直接为您的账号开通</li><li><strong>专属查看权限：</strong>可查看本期专属内容与通道</li><li><strong>优先参与资格：</strong>后续相关活动可优先参与</li></ul>'
+      + '<p><strong>开通方式：</strong>管理员将统一为获奖账号开通，预计 24 小时内生效；也可访问 <a href="https://example.com" target="_blank" rel="noopener noreferrer"><u>权益查看入口</u></a> 查询进度。</p>',
+  },
+  {
+    key: "warm_orange_thanks", withCode: false, name: "暖橙通用感谢福利卡", tag: "不带 {{code}} · 通用百搭",
+    desc: "通用奖励说明，适合口令、优惠福利与活动回馈",
+    html: '<h3><span style="color: #C2410C;">🎁 您的专属奖励已到账</span></h3>'
+      + '<p>感谢您的支持与参与！这份小心意已为您备好，请查看下方的奖励说明与使用方式。</p>'
+      + '<p><span style="background-color: #FFEDD5; color: #9A3412; font-size: 14px;"><strong>&nbsp;奖励使用说明&nbsp;</strong></span></p>'
+      + '<ol><li>奖励有效期以活动规则为准，请在有效期内及时使用。</li><li>使用时请登录参与本次活动的原账号，按活动页面指引操作。</li><li>如需指定入口使用，请访问 <a href="https://example.com" target="_blank" rel="noopener noreferrer"><u>前往使用入口</u></a>（链接可修改）。</li></ol>'
+      + '<p><span style="color: #B45309; font-size: 13px;">温馨提示：奖励仅限本人账号使用，如有任何疑问欢迎联系活动管理员协助处理。</span></p>',
+  },
+]
+
 async function api(path, method = "GET", body = null, extraHeaders = {}) {
   const headers = { ...extraHeaders }
   if (method !== "GET") headers["X-AC-Admin"] = "1"
@@ -1461,6 +1661,22 @@ function renderRewardsAdmin(vm) {
         isPhys ? e("p", { style: "font-size:13px;color:#5A5F6B;line-height:1.8;margin:0 0 10px" }, "勾选上方用户后点击「发放奖励」即创建实物奖励发放记录（待发货），系统会标记已获得实物奖励并发送奖励通知邮件；随后在下方已发放列表中填写快递单号，保存后自动标记已发货并发送含单号的发货邮件。发货前请先点击上方「查看/复制收件信息（写审计）」获取收件人、电话与地址。")
         : e("div", {}, [
             e("p", { style: "font-size:12.5px;color:#5A5F6B;line-height:1.75;margin:0 0 8px" }, "富文本内容会按每位用户单独保存并显示在 C 端「我的奖励」中；如需一人一码，请在内容中加入 {{code}} 占位符，并在下方按上方勾选顺序每行粘贴一个兑换码（人数需一致）；不加 {{code}} 则所有人收到同一份内容。"),
+            e("div", { class: "reward-preset-wrap" }, [
+              e("div", { class: "reward-preset-hd" }, [
+                e("strong", { style: "font-size:13.5px;color:#1F2937" }, "快捷模板库（点击卡片一键套用，套用后仍可自由修改字体/颜色/排版）"),
+                e("span", { class: "rp-code-flag " + ((vm.rewardTpl || "").indexOf("{{code}}") >= 0 ? "has-code" : "no-code") }, (vm.rewardTpl || "").indexOf("{{code}}") >= 0 ? "含 {{code}} · 一人一码（下方需填兑换码）" : "不含 {{code}} · 统一内容"),
+              ]),
+              e("div", { class: "reward-preset-group-lbl" }, "带 {{code}} 模板（每位用户收到自己的专属码）"),
+              e("div", { class: "reward-preset-grid" }, REWARD_PRESETS.filter((rp) => rp.withCode).map((rp) => e("button", { type: "button", class: "reward-preset-card code-card-preset", "data-preset-key": rp.key, onClick: () => { vm.rewardTpl = rp.html; vm.rewardMsg = ""; toast("已套用「" + rp.name + "」模板，请在下方填入对应数量的兑换码后发放") } }, [
+                e("div", { class: "rp-card-top" }, [e("strong", { class: "rp-card-name" }, rp.name), e("span", { class: "rp-card-badge code" }, "{{code}}")]),
+                e("div", { class: "rp-card-desc" }, rp.desc),
+              ]))),
+              e("div", { class: "reward-preset-group-lbl" }, "不带 {{code}} 模板（所有人收到相同的统一内容/链接说明）"),
+              e("div", { class: "reward-preset-grid" }, REWARD_PRESETS.filter((rp) => !rp.withCode).map((rp) => e("button", { type: "button", class: "reward-preset-card plain-card-preset", "data-preset-key": rp.key, onClick: () => { vm.rewardTpl = rp.html; vm.rewardMsg = ""; toast("已套用「" + rp.name + "」模板（统一内容），确认后即可勾选用户发放") } }, [
+                e("div", { class: "rp-card-top" }, [e("strong", { class: "rp-card-name" }, rp.name), e("span", { class: "rp-card-badge plain" }, "统一内容")]),
+                e("div", { class: "rp-card-desc" }, rp.desc),
+              ]))),
+            ]),
             h(RichEditor, { key: "reward_tpl_editor", modelValue: vm.rewardTpl, "onUpdate:modelValue": (v) => { vm.rewardTpl = v } }),
             e("div", { style: "margin-top:10px" }, [
               e("label", { class: "lbl" }, "一人一码兑换码（选填；仅当模板包含 {{code}} 时填写）"),
@@ -2714,15 +2930,9 @@ function renderMsgSettings(vm) {
         e("label", { class: "lbl" }, "邮件标题（支持占位符，如 【{{site_name}}】通知标题）"),
         e("input", { class: "inp tpl-subj", maxlength: 200, value: tEmail.subject || "", onInput: (ev) => { tEmail.subject = ev.target.value; vm.scheduleTplPreview() }, placeholder: "【{{site_name}}】邮件标题" }),
         e("div", { class: "tpl-editor-bar" }, [
-          e("span", { style: "font-size:12.5px;color:#6B7280;font-weight:600" }, "正文编辑"),
-          e("div", { style: "display:flex;gap:6px;flex-wrap:wrap" }, [
-            e("button", { type: "button", class: "capsule tpl-mode-visual" + (vm.tplMode !== "html" ? " on" : ""), onClick: () => { vm.tplMode = "visual"; vm.scheduleTplPreview() } }, "可视化编辑"),
-            e("button", { type: "button", class: "capsule tpl-mode-html" + (vm.tplMode === "html" ? " on" : ""), onClick: () => { vm.tplMode = "html"; vm.scheduleTplPreview() } }, "HTML 源码"),
-          ]),
+          e("span", { style: "font-size:12.5px;color:#6B7280;font-weight:600" }, "正文编辑（富文本 / Markdown / HTML 三模式实时同步右侧邮件预览）"),
         ]),
-        vm.tplMode === "html"
-          ? e("textarea", { class: "inp tpl-content tpl-html-src", rows: 14, style: "font-family:monospace;font-size:12.5px;line-height:1.7", value: tEmail.content || "", onInput: (ev) => { tEmail.content = ev.target.value; vm.scheduleTplPreview() } })
-          : e(RichEditor, { key: "tpl_rt_" + String(tEmail.id) + "_" + sc + "_" + String(tEmail._k || 0), modelValue: tEmail.content || "", "onUpdate:modelValue": (val) => { tEmail.content = val; vm.scheduleTplPreview() } }),
+        e(RichEditor, { key: "tpl_rt_" + String(tEmail.id) + "_" + sc + "_" + String(tEmail._k || 0), modelValue: tEmail.content || "", showPreview: false, height: 460, "onUpdate:modelValue": (val) => { tEmail.content = val; vm.scheduleTplPreview() } }),
         e("div", { class: "tpl-test-row" }, [
           e("input", { class: "inp tpl-test-email", type: "email", value: vm.tplTestEmail, onInput: (ev) => vm.tplTestEmail = ev.target.value, placeholder: "填写接收测试邮件的邮箱地址" }),
           e("button", { type: "button", class: "btn sm line tpl-test-send-btn", disabled: !!vm.tplTestBusy, onClick: () => vm.sendTestMsgTpl(tEmail) }, vm.tplTestBusy ? "发送中…" : "发送测试邮件"),

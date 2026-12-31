@@ -266,11 +266,11 @@ public final class EmailTemplates {
 
   private static Safelist emailSafelist() {
     Safelist s = new Safelist();
-    String[] tags = {"table","thead","tbody","tfoot","tr","td","th","div","span","p","br","hr","a","img","strong","b","em","i","u","small","h1","h2","h3","h4","ul","ol","li","blockquote","pre","code","center","font"};
+    String[] tags = {"table","thead","tbody","tfoot","tr","td","th","div","span","p","br","hr","a","img","strong","b","em","i","u","small","h1","h2","h3","h4","h5","h6","ul","ol","li","blockquote","pre","code","center","font","s","strike","del","sub","sup","u"};
     s.addTags(tags);
     String[] common = {"style","class","align","valign","width","height","bgcolor","role","border","cellpadding","cellspacing","colspan","rowspan","dir","lang","title"};
     for (String t : tags) s.addAttributes(t, common);
-    s.addAttributes("a", "href", "target", "rel"); s.addAttributes("img", "src", "alt", "title");
+    s.addAttributes("a", "href", "target", "rel", "class", "data-ext-doc", "data-ext-title", "data-ext-platform"); s.addAttributes("img", "src", "alt", "title");
     s.addProtocols("a", "href", "http", "https", "mailto"); s.addProtocols("img", "src", "http", "https");
     s.preserveRelativeLinks(false);
     return s; }
