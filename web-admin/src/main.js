@@ -718,7 +718,7 @@ const App = {
     const oldPw = ref(""), newPw = ref(""), mustChange = ref(false), mustEnroll = ref(false)
     const mfaSecret = ref(""), mfaUri = ref(""), qrSvg = ref(""), needChangeAfterEnroll = ref(false)
     const busy = ref(false), authMsg = ref(""), me = reactive({ userId: "", role: "" })
-    const menu = ref("dashboard"), toastMsg = ref(""), modal = ref(null), modalData = ref(null)
+    const menu = ref("dashboard"), toastMsg = ref(""), modal = ref(null), modalData = ref(null), autoRefreshAt = ref("")
     const siteInfo = reactive({ siteName: "活动中心", logoUrl: "", tagline: "发现值得参与的活动", footerText: "" })
     const siteForm = reactive({ siteName: "活动中心", logoUrl: "", tagline: "发现值得参与的活动", footerText: "" })
     const siteSaving = ref("")
@@ -808,7 +808,7 @@ const App = {
       await api("/api/b/auth/logout", "POST"); clearTok(); token.value = ""; authed.value = false; step.value = "login"
     }
     // ---------- 业务数据 ----------
-    const activities = ref([]), regs = ref([]), exportsList = ref([]), auditLogs = ref([]), ossCfg = reactive({ provider: "LOCAL", endpoint: "", bucket: "", region: "", publicUrl: "", accessKey: "", secretKey: "", enabled: false, hasSecretKey: false })
+    const activities = ref([]), regs = ref([]), regLoading = ref(false), exportsList = ref([]), auditLogs = ref([]), ossCfg = reactive({ provider: "LOCAL", endpoint: "", bucket: "", region: "", publicUrl: "", accessKey: "", secretKey: "", enabled: false, hasSecretKey: false })
     const actFilter = ref("ALL"), actSearch = ref(""), regFilter = ref("ALL"), regActId = ref(""), regShowDeleted = ref(false)
     const editingAct = ref(null), savingAct = ref(""), actMsg = ref("")
     const ossTesting = ref(false), ossTestResult = ref(""), ossTestOk = ref(true)
@@ -848,16 +848,27 @@ const App = {
     const rewardActivityId = ref(""), rewardSource = ref("REG_APPROVED"), rewardCand = ref([]), rewardGrants = ref([]), rewardSel = ref([]), rewardActMeta = ref(null)
     const rewardTpl = ref(""), rewardCodes = ref(""), rewardBusy = ref(""), rewardMsg = ref(""), rewardShipping = ref(null)
     function rewardEligibleActs() { return (activities.value || []).filter((a) => Number(a.reward_enabled || 0) === 1) }
-    async function loadRewardData() {
-      rewardShipping.value = null; rewardSel.value = []
+    async function loadRewardData(opts) {
+      const silent = !!(opts && opts.silent === true)
+      if (!silent) { rewardShipping.value = null; rewardSel.value = [] }
       if (!rewardActivityId.value) { rewardCand.value = []; rewardGrants.value = []; rewardActMeta.value = null; return }
-      rewardActMeta.value = (activities.value || []).find((x) => String(x.id) === String(rewardActivityId.value)) || null
-      const [c, g] = await Promise.all([
-        api("/api/b/rewards/candidates?activityId=" + encodeURIComponent(rewardActivityId.value) + "&source=" + encodeURIComponent(rewardSource.value), "GET"),
-        api("/api/b/rewards/list?activityId=" + encodeURIComponent(rewardActivityId.value), "GET") ])
-      if (c.json.code === 0) { rewardCand.value = c.json.data.candidates || []; rewardActMeta.value = Object.assign({}, rewardActMeta.value || {}, { rewardType: c.json.data.rewardType, rewardName: c.json.data.rewardName }) }
-      else { rewardCand.value = []; toast(c.json.message || "加载待发放用户失败") }
-      rewardGrants.value = g.json.code === 0 ? (g.json.data || []) : []
+      try {
+        rewardActMeta.value = (activities.value || []).find((x) => String(x.id) === String(rewardActivityId.value)) || null
+        const [c, g] = await Promise.all([
+          api("/api/b/rewards/candidates?activityId=" + encodeURIComponent(rewardActivityId.value) + "&source=" + encodeURIComponent(rewardSource.value), "GET"),
+          api("/api/b/rewards/list?activityId=" + encodeURIComponent(rewardActivityId.value), "GET") ])
+        if (c.json.code === 0) {
+          rewardCand.value = c.json.data.candidates || []
+          rewardActMeta.value = Object.assign({}, rewardActMeta.value || {}, { rewardType: c.json.data.rewardType, rewardName: c.json.data.rewardName })
+          if (silent) {
+            const meta = rewardActMeta.value || {}
+            const avail = new Set(rewardCand.value.filter((x) => !x.granted && (meta.rewardType !== "PHYSICAL" || x.hasShipping)).map((x) => String(x.userId)))
+            rewardSel.value = rewardSel.value.filter((id) => avail.has(String(id)))
+          }
+        } else if (!silent) { rewardCand.value = []; toast(c.json.message || "加载待发放用户失败") }
+        if (g.json.code === 0) rewardGrants.value = g.json.data || []
+        else if (!silent) rewardGrants.value = []
+      } catch (e) { if (!silent) throw e }
     }
     function toggleRewardUser(uid) { const id = String(uid); rewardSel.value = rewardSel.value.includes(id) ? rewardSel.value.filter((x) => x !== id) : rewardSel.value.concat([id]) }
     function toggleAllRewardUsers() {
@@ -961,12 +972,20 @@ const App = {
       else toast(r.json.message || "批量审核失败") }
     function openMediaPreview(url, type, label) { mediaPreview.value = { url: url, type: type || "file", label: label || "材料预览" } }
     function closeMediaPreview() { mediaPreview.value = null }
-    async function loadRegs() {
-      const qs = []
-      if (regActId.value) qs.push("activityId=" + encodeURIComponent(regActId.value))
-      if (regShowDeleted.value) qs.push("includeDeleted=true")
-      const r = await api("/api/b/registrations" + (qs.length ? "?" + qs.join("&") : ""), "GET")
-      if (r.json.code === 0) { regs.value = r.json.data || []; regSel.value = [] } }
+    async function loadRegs(opts) {
+      const silent = !!(opts && opts.silent === true)
+      if (!silent) regLoading.value = true
+      try {
+        const qs = []
+        if (regActId.value) qs.push("activityId=" + encodeURIComponent(regActId.value))
+        if (regShowDeleted.value) qs.push("includeDeleted=true")
+        const r = await api("/api/b/registrations" + (qs.length ? "?" + qs.join("&") : ""), "GET")
+        if (r.json.code === 0) {
+          regs.value = r.json.data || []
+          if (silent) { const ids = new Set(regs.value.map((x) => String(x.id))); regSel.value = regSel.value.filter((id) => ids.has(String(id))) }
+          else regSel.value = []
+        }
+      } finally { if (!silent) regLoading.value = false } }
     async function loadExports() { const r = await api("/api/b/registrations/export", "GET"); if (r.json.code === 0) exportsList.value = r.json.data }
     const auditQuery = ref(""), auditMsg = ref("")
     async function loadAudit() {
@@ -982,7 +1001,16 @@ const App = {
     function loadSites() { return api("/api/b/sites", "GET").then((r) => { if (r.json.code === 0) sites.value = r.json.data || [] }) }
     function loadCusers() { return api("/api/b/cusers", "GET").then((r) => { if (r.json.code === 0) cusers.value = r.json.data || [] }) }
     function loadDocLibs() { return api("/api/b/doc-lib", "GET").then((r) => { if (r.json.code === 0) docLibs.value = r.json.data || [] }) }
-    async function loadVouchers() { const r = await api("/api/b/vouchers" + (vShowDeleted.value ? "?includeDeleted=true" : ""), "GET"); if (r.json.code === 0) { vouchers.value = r.json.data || []; voucherSel.value = [] } }
+    async function loadVouchers(opts) {
+      const silent = !!(opts && opts.silent === true)
+      try {
+        const r = await api("/api/b/vouchers" + (vShowDeleted.value ? "?includeDeleted=true" : ""), "GET")
+        if (r.json.code === 0) {
+          vouchers.value = r.json.data || []
+          if (silent) { const ids = new Set(vouchers.value.map((x) => String(x.id))); voucherSel.value = voucherSel.value.filter((id) => ids.has(String(id))) }
+          else voucherSel.value = []
+        }
+      } catch (e) { if (!silent) throw e } }
     function switchMenu(m) {
       menu.value = m; drawerOpen.value = false
       if (m !== "formDesign") editingFormId.value = ""
@@ -1326,11 +1354,34 @@ const App = {
       const r = await api("/api/b/activities/" + a.id, "DELETE")
       toast(r.json.code === 0 ? "活动已删除" : (r.json.message || "删除失败"))
       if (r.json.code === 0) { await loadActivities(); await loadFormLibs() } }
-    onMounted(() => { if (token.value) fetchMe() })
+    let autoRefreshTimer = null, autoRefreshing = false
+    async function autoRefreshTick() {
+      if (!authed.value || typeof document === "undefined" || document.visibilityState !== "visible" || autoRefreshing) return
+      if (bulkBusy.value || rewardBusy.value) return
+      const m = menu.value
+      if (m !== "registrations" && m !== "vouchers" && m !== "rewards") return
+      autoRefreshing = true
+      try {
+        if (m === "registrations") await loadRegs({ silent: true })
+        else if (m === "vouchers") await loadVouchers({ silent: true })
+        else if (m === "rewards") await loadRewardData({ silent: true })
+        const d = new Date(); autoRefreshAt.value = pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds())
+      } catch (e) {} finally { autoRefreshing = false }
+    }
+    function onAutoVisChange() { if (typeof document !== "undefined" && document.visibilityState === "visible") autoRefreshTick() }
+    onMounted(() => {
+      if (token.value) fetchMe()
+      autoRefreshTimer = setInterval(autoRefreshTick, 30000)
+      if (typeof document !== "undefined") document.addEventListener("visibilitychange", onAutoVisChange)
+    })
+    onUnmounted(() => {
+      if (autoRefreshTimer) { clearInterval(autoRefreshTimer); autoRefreshTimer = null }
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onAutoVisChange)
+    })
     loadSiteInfo()
     return { authed, rewardActivityId, rewardSource, rewardCand, rewardGrants, rewardSel, rewardActMeta, rewardTpl, rewardCodes, rewardBusy, rewardMsg, rewardShipping, rewardEligibleActs, loadRewardData, toggleRewardUser, toggleAllRewardUsers, grantRewards, saveRewardTracking, resendRewardNotice, revealRewardShipping, closeRewardShipping, copyRewardShipText, noticeScene, noticeActId, noticeAudience, noticeUserSel, noticePreview, noticeBusy, noticeMsg, noticeSceneChanged, noticeAudienceChanged, toggleNoticeUser, noticeEligibleUsers, toggleAllNoticeUsers, previewNotice, sendNoticeNow, fullIgnored, fullVisibleList, quotaModal, quotaBusy, openQuotaModal, closeQuotaModal, submitQuotaModal, confirmEndAct, ignoreFull, restoreFullIgnored, siteInfo, siteForm, siteSaving, loadSiteInfo, saveSiteInfo, uploadSiteLogo, menuCollapsed, toggleMenuGroup, step, username, password, otp, oldPw, newPw, mustChange, mfaSecret, mfaUri, qrSvg, busy, authMsg, me, menu, toastMsg, modal, toast,
-      doLogin, doMfa, doChangePw, doActivateMfa, doLogout, startEnrollFlow, switchMenu, activities, filteredActs, actFilter, actCatFilter, categories, catNew, addCategory, actSearch, actMsg, savingAct, editingAct,
-      newActivity, editActivity, saveActivity, goFormDesign, transitionAct, regs, filteredRegs, regFilter, regActId, regShowDeleted, loadRegs, reviewReg, openReveal, modalData, revealForm, revealResult, submitReveal,
+      doLogin, doMfa, doChangePw, doActivateMfa, doLogout, startEnrollFlow, switchMenu, autoRefreshAt, activities, filteredActs, actFilter, actCatFilter, categories, catNew, addCategory, actSearch, actMsg, savingAct, editingAct,
+      newActivity, editActivity, saveActivity, goFormDesign, transitionAct, regs, regLoading, filteredRegs, regFilter, regActId, regShowDeleted, loadRegs, reviewReg, openReveal, modalData, revealForm, revealResult, submitReveal,
       formLibs, editingFormId, drawerOpen, bindAct, bindFormId, openBindForm, saveBindForm, bindCurrentEditorForm, createFormLib, editFormLib, copyFormLib, delFormLib, loadFormLibs, catModalOpen, catParentId, catOptionsIndented, catSorted, catDescIds, quickAddChild, renameCategoryNode, moveCategoryToRoot, delCategoryNode, sites, siteEditing, startSiteNew, startSiteEdit, saveSiteForm, delSite, cusers, loadCusers, loadSites, toggleCuser, userTab, docLibs, docDraft, newDoc, editDoc, saveDoc, delDoc, vouchers, filteredVouchers, vFilterStatus, vFilterAct, vShowDeleted, loadVouchers, reviewVoucher, toggleSiteId, toggleDocSel, editVoucherForm, editingFormBack,
       exportsList, expForm, applyExport, approveExport, downloadExport, ossCfg, ossTesting, ossTestResult, ossTestOk, saveOss, testOss, uploadCoverBusy, auditLogs, stats, loadActivities, loadCategories, loadExports, loadAudit, authCfg, authCfgForm, authCfgSaving, loadAuthCfg, saveAuthCfg, msgTab, msgCfg, msgTestEmail, msgTestPhone, msgTestTplCode, msgTestResult, msgTestOk, msgSaving, msgTpls, msgTplMeta, tplMode, tplPreview, tplTestEmail, tplTestBusy, loadMsgTplMeta, tplMetaOf, tplDefaultSubject, tplDefaultBody, openTplScene, resetMsgTpl, scheduleTplPreview, previewMsgTpl, sendTestMsgTpl, copyTplPh, msgTplScene, loadMsgCfg, saveMsgCfg, testSmtp, testSms, loadMsgTpls, tplOf, saveMsgTpl, docCats, catScope, catOptionsModal, catRowsModal, docCatOptions, docCatDescIds, docCatFilter, docSearch, docEditFilterCat, filteredDocLibs, actDocOptionsForFilter, docQuickTitle, docQuickCat, inlineDoc, openInlineDoc, saveInlineDoc, docBindModal, docBindActIds, openDocBindActivities, saveDocBindActivities, copyDoc, quickCreateAndBindDoc, loadDocCats, deleteAct, auditQuery, auditMsg, createEditorVoucherForm, policyList, policyDraft, policySaving, loadPolicies, editPolicy, savePolicy, formCats, formCatFilter, formActFilter, loadFormCats, formCatOptions, formActOptions, formCatDescIds, setFormCategory, regSel, voucherSel, mediaPreview, bulkBusy, toggleRegSel, toggleAllRegs, bulkReviewRegs, toggleVoucherSel, toggleAllVouchers, bulkReviewVouchers, openMediaPreview, closeMediaPreview }
   },
@@ -1613,7 +1664,7 @@ function renderRewardsAdmin(vm) {
   const allSelected = available.length > 0 && available.every((c) => sel.includes(String(c.userId)))
   return e("div", { class: "reward-admin-root" }, [
     e("div", { class: "panel" }, [
-      e("div", { class: "panel-h" }, [e("h3", { style: "margin:0" }, "活动奖励发放"), e("button", { class: "btn sm line", onClick: vm.loadRewardData }, "刷新")]),
+      e("div", { class: "panel-h" }, [e("h3", { style: "margin:0" }, "活动奖励发放"), e("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" }, [e("button", { class: "btn sm line", onClick: vm.loadRewardData }, "刷新"), e("span", { class: "auto-refresh-hint", style: "font-size:11.5px;color:#8A90A0;white-space:nowrap" }, "每 30 秒自动刷新" + (vm.autoRefreshAt ? " · 上次 " + vm.autoRefreshAt : ""))])]),
       e("p", { style: "font-size:12.5px;color:#5A5F6B;line-height:1.75;margin:0 0 10px" }, "从「报名审核通过」或「凭证审核通过」的用户中选择发放对象。虚拟奖励用富文本编辑内容（支持 {{code}} 占位 + 批量粘贴一人一码，每行一个按勾选顺序对应）；实物奖励展示并复制收件信息（查看写审计），发货时只需填写快递单号，用户端「我的奖励」可查看物流单号。发放成功会自动发送奖励通知邮件（用户未绑定邮箱或通道关闭则跳过）。"),
       e("div", { style: "display:flex;gap:10px;align-items:center;flex-wrap:wrap" }, [
         e("span", { style: "font-size:12.5px;color:#6B7280" }, "选择活动（已开启奖励）："),
@@ -2435,8 +2486,12 @@ function renderRegistrations(vm) {
     e("div", { class: "panel" }, [
       e("div", { style: "display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px" }, [
         e("div", { class: "capsules" }, caps.map(([k, l]) => e("button", { class: "capsule" + (vm.regFilter === k ? " on" : ""), key: "rc_" + k, onClick: () => { vm.regFilter = k; vm.regSel = [] } }, l))),
-        e("select", { class: "inp reg-act-sel", style: "width:230px;max-width:100%;padding:7px 10px", value: vm.regActId, onChange: (ev) => { vm.regActId = ev.target.value; vm.loadRegs() } },
-          [e("option", { value: "" }, "全部活动（不含已删除）")].concat(vm.activities.map((x) => e("option", { value: String(x.id), key: String(x.id) }, x.title + "（" + actStatusLabel(x.status, false) + "）")))),
+        e("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" }, [
+          e("select", { class: "inp reg-act-sel", style: "width:230px;max-width:100%;padding:7px 10px", value: vm.regActId, onChange: (ev) => { vm.regActId = ev.target.value; vm.loadRegs() } },
+            [e("option", { value: "" }, "全部活动（不含已删除）")].concat(vm.activities.map((x) => e("option", { value: String(x.id), key: String(x.id) }, x.title + "（" + actStatusLabel(x.status, false) + "）")))),
+          e("button", { type: "button", class: "btn sm line reg-refresh-btn", disabled: !!vm.regLoading, title: "重新拉取最新报名记录", onClick: () => vm.loadRegs() }, vm.regLoading ? "刷新中…" : "刷新"),
+          e("span", { class: "auto-refresh-hint", style: "font-size:11.5px;color:#8A90A0;white-space:nowrap" }, "每 30 秒自动刷新" + (vm.autoRefreshAt ? " · 上次 " + vm.autoRefreshAt : "")),
+        ]),
       ]),
       e("div", { style: "display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap" }, [
         e("div", { style: "font-size:12px;color:#6B7280" }, "当前筛选共 " + list.length + " 条报名记录（非敏感字段直接展示，姓名/手机号等敏感项默认掩码；点「查看明文」验证登录口令后可查看全部字段明文并记入审计）"),
@@ -2848,6 +2903,7 @@ function renderVouchersAdminView(vm) {
           "显示已删除活动的凭证",
         ]),
         e("button", { class: "btn sm line", onClick: vm.loadVouchers }, "刷新"),
+        e("span", { class: "auto-refresh-hint", style: "font-size:11.5px;color:#8A90A0;white-space:nowrap" }, "每 30 秒自动刷新" + (vm.autoRefreshAt ? " · 上次 " + vm.autoRefreshAt : "")),
       ]),
     ]),
     e("div", { style: "display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px" }, [
